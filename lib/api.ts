@@ -905,6 +905,11 @@ export type HotelDetail = {
   // The hotel's sales team as plain name tags — who follow-up activity is
   // attributed to. Operator-editable, unlike the sales-line fields above.
   sales_rep_names: string[]
+  // Check-in date ranges on which the agent neither cancels nor changes a
+  // reservation (any PMS). Operator-editable. `_invalid`: the stored value is
+  // unreadable, so the agent treats every arrival as blocked until it is saved.
+  self_service_blocked_dates?: SelfServiceBlockedDates[]
+  self_service_blocked_dates_invalid?: boolean
   // The hotel's own numbers to ignore as caller IDs (a phone-system trunk
   // that forwarded calls show). Operator-editable, stored E.164. The
   // automatic list is the hotel's numbers already on file — read-only.
@@ -1227,6 +1232,8 @@ export type HotelOperatorUpdate = {
   // Replaces the whole list. Normalized server-side (trimmed, blanks dropped,
   // case-insensitively de-duplicated, max 50).
   sales_rep_names?: string[]
+  // Replaces the whole list (max 50). Both dates are included.
+  self_service_blocked_dates?: SelfServiceBlockedDates[]
   // Replaces the whole list. Normalized server-side to E.164; an invalid
   // number is refused with a 422 naming it.
   sales_ignored_caller_numbers?: string[]
@@ -1289,6 +1296,14 @@ export function fetchHotelDetail(
   opts: Pick<Options, "signal"> = {},
 ) {
   return api<HotelDetail>(`/api/v1/admin/hotels/${hotelId}`, opts)
+}
+
+// One range of check-in dates (ISO, both ends included) the agent will not
+// cancel or change. `note` is for staff and is never spoken.
+export type SelfServiceBlockedDates = {
+  check_in_from: string
+  check_in_through: string
+  note?: string | null
 }
 
 export function updateHotelOperatorSettings(
@@ -1548,6 +1563,111 @@ export function saveStaynTouchCancellationSetup(
 export function disableStaynTouchCancellation(hotelId: string) {
   return api<{ status: "disabled"; hotel_id: string }>(
     `/api/v1/admin/hotels/${hotelId}/stayntouch-cancellation/setup`,
+    { method: "DELETE" },
+  )
+}
+
+export type CloudbedsSourceCatalogItem = {
+  id: string
+  name: string
+  third_party: boolean
+  active: boolean
+}
+
+export type CloudbedsCancellationConfig = {
+  allowed_sources: { id: string; name: string }[]
+  allowed_rate_ids: string[]
+  free_until_days_before_arrival: number
+  free_until_time: string
+  catalog_verified_at: string
+}
+
+export type CloudbedsCancellationSetup = {
+  saved: CloudbedsCancellationConfig | null
+  ready: boolean
+  validation_errors: string[]
+  catalogs: { sources: CloudbedsSourceCatalogItem[] }
+}
+
+export type CloudbedsCancellationSetupUpdate = {
+  allowed_source_ids: string[]
+  allowed_rate_ids: string[]
+  free_until_days_before_arrival: number
+  free_until_time: string
+}
+
+export function fetchCloudbedsCancellationSetup(
+  hotelId: string,
+  opts: Pick<Options, "signal"> = {},
+) {
+  return api<CloudbedsCancellationSetup>(
+    `/api/v1/admin/hotels/${hotelId}/cloudbeds-cancellation/setup`,
+    opts,
+  )
+}
+
+export function saveCloudbedsCancellationSetup(
+  hotelId: string,
+  body: CloudbedsCancellationSetupUpdate,
+) {
+  return api<CloudbedsCancellationSetup>(
+    `/api/v1/admin/hotels/${hotelId}/cloudbeds-cancellation/setup`,
+    { method: "PUT", body },
+  )
+}
+
+export function disableCloudbedsCancellation(hotelId: string) {
+  return api<{ status: "disabled"; hotel_id: string }>(
+    `/api/v1/admin/hotels/${hotelId}/cloudbeds-cancellation/setup`,
+    { method: "DELETE" },
+  )
+}
+
+export type CloudbedsReservationChangeConfig = {
+  allowed_changes: ReservationChangeKind[]
+  allowed_sources: { id: string; name: string }[]
+  allowed_rate_ids: string[]
+  catalog_verified_at: string
+}
+
+export type CloudbedsReservationChangeSetup = {
+  saved: CloudbedsReservationChangeConfig | null
+  ready: boolean
+  validation_errors: string[]
+  catalogs: { sources: CloudbedsSourceCatalogItem[] }
+  // Without the hotel's cancellation rule no change may give up nights.
+  cancellation_rule_saved: boolean
+}
+
+export type CloudbedsReservationChangeSetupUpdate = {
+  allowed_changes: ReservationChangeKind[]
+  allowed_source_ids: string[]
+  allowed_rate_ids: string[]
+}
+
+export function fetchCloudbedsReservationChangeSetup(
+  hotelId: string,
+  opts: Pick<Options, "signal"> = {},
+) {
+  return api<CloudbedsReservationChangeSetup>(
+    `/api/v1/admin/hotels/${hotelId}/cloudbeds-reservation-changes/setup`,
+    opts,
+  )
+}
+
+export function saveCloudbedsReservationChangeSetup(
+  hotelId: string,
+  body: CloudbedsReservationChangeSetupUpdate,
+) {
+  return api<CloudbedsReservationChangeSetup>(
+    `/api/v1/admin/hotels/${hotelId}/cloudbeds-reservation-changes/setup`,
+    { method: "PUT", body },
+  )
+}
+
+export function disableCloudbedsReservationChanges(hotelId: string) {
+  return api<{ status: "disabled"; hotel_id: string }>(
+    `/api/v1/admin/hotels/${hotelId}/cloudbeds-reservation-changes/setup`,
     { method: "DELETE" },
   )
 }
