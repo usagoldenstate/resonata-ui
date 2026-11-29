@@ -54,6 +54,7 @@ import {
 import { Sidebar } from "@/components/sidebar"
 import { SetupHealthCard } from "@/components/hotel-setup/setup-health-card"
 import { LeadDeliveryCard } from "@/components/lead-delivery-card"
+import { SelfServiceBlockedDatesCard } from "@/components/self-service-blocked-dates-card"
 import { OperaCancellationCard } from "@/components/opera-cancellation-card"
 import { OperaReservationChangeCard } from "@/components/opera-reservation-change-card"
 import { StaynTouchCancellationCard } from "@/components/stayntouch-cancellation-card"
@@ -777,6 +778,14 @@ export default function SettingsPage() {
                       </div>
                     </CardContent>
                   </Card>
+                  {savedLines.reservations && hotelId && detail && (
+                    <SelfServiceBlockedDatesCard
+                      hotelId={hotelId}
+                      saved={detail.self_service_blocked_dates ?? []}
+                      invalid={detail.self_service_blocked_dates_invalid ?? false}
+                      onSaved={setDetail}
+                    />
+                  )}
                 </div>
               </TabsContent>
               <TabsContent value="delivery">

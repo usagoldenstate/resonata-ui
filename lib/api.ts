@@ -905,6 +905,11 @@ export type HotelDetail = {
   // The hotel's sales team as plain name tags — who follow-up activity is
   // attributed to. Operator-editable, unlike the sales-line fields above.
   sales_rep_names: string[]
+  // Check-in date ranges on which the agent neither cancels nor changes a
+  // reservation (any PMS). Operator-editable. `_invalid`: the stored value is
+  // unreadable, so the agent treats every arrival as blocked until it is saved.
+  self_service_blocked_dates?: SelfServiceBlockedDates[]
+  self_service_blocked_dates_invalid?: boolean
   // The hotel's own numbers to ignore as caller IDs (a phone-system trunk
   // that forwarded calls show). Operator-editable, stored E.164. The
   // automatic list is the hotel's numbers already on file — read-only.
@@ -1227,6 +1232,8 @@ export type HotelOperatorUpdate = {
   // Replaces the whole list. Normalized server-side (trimmed, blanks dropped,
   // case-insensitively de-duplicated, max 50).
   sales_rep_names?: string[]
+  // Replaces the whole list (max 50). Both dates are included.
+  self_service_blocked_dates?: SelfServiceBlockedDates[]
   // Replaces the whole list. Normalized server-side to E.164; an invalid
   // number is refused with a 422 naming it.
   sales_ignored_caller_numbers?: string[]
@@ -1289,6 +1296,14 @@ export function fetchHotelDetail(
   opts: Pick<Options, "signal"> = {},
 ) {
   return api<HotelDetail>(`/api/v1/admin/hotels/${hotelId}`, opts)
+}
+
+// One range of check-in dates (ISO, both ends included) the agent will not
+// cancel or change. `note` is for staff and is never spoken.
+export type SelfServiceBlockedDates = {
+  check_in_from: string
+  check_in_through: string
+  note?: string | null
 }
 
 export function updateHotelOperatorSettings(
