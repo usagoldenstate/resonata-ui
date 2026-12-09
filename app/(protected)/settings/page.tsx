@@ -1308,7 +1308,12 @@ export default function SettingsPage() {
                               }
                             />
                           </div>
-                          {salesLineEnabled && (
+                          {/* Shown while the sales line is on, and also while the
+                              saved setting is still on with the line paused:
+                              switching this off is the only way to stop links
+                              already sent, so it must stay reachable until then. */}
+                          {(salesLineEnabled ||
+                            (detail?.sales_recording_link_enabled ?? true)) && (
                             <div className="flex items-center justify-between gap-4 rounded-md border border-border px-3 py-2">
                               <div className="space-y-0.5">
                                 <Label htmlFor="salesRecordingLinkEnabled" className="text-sm">
