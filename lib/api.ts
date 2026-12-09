@@ -936,6 +936,9 @@ export type HotelDetail = {
   is_active: boolean
   // Which completion path the hotel uses. Platform-admin only.
   reservation_flow?: ReservationFlow
+  // Informational-only mode: the reservations line answers questions and
+  // transfers, with no booking, cancellation or change tools. Platform-admin only.
+  informational_only?: boolean
   // Provider-specific booking-engine parameterisation (Synxis/P3 shapes).
   booking_engine_config?: Record<string, unknown> | null
   // Non-secret per-hotel PMS behaviour settings (never credentials).
@@ -1278,6 +1281,9 @@ export type HotelPlatformUpdate = {
   // Non-secret PMS behaviour settings (e.g. reservation_source_code).
   pms_config?: Record<string, unknown> | null
   reservation_flow?: ReservationFlow
+  // Turning this off on an active hotel is refused (422) unless the PMS
+  // credentials and booking engine it then needs are in place.
+  informational_only?: boolean
   is_active?: boolean
   commission_rate_basis_points?: number
   // Full replace; null removes it. Editing the destination pauses waiting
