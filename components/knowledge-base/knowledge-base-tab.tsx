@@ -920,11 +920,15 @@ function Highlighted({ text, query }: { text: string; query: string }) {
 export function KnowledgeBaseTab({
   data, 
   setData, 
-  onScrapeComplete 
+  onScrapeComplete,
+  focusSectionId,
 }: { 
   data: PropertyData;
   setData: React.Dispatch<React.SetStateAction<PropertyData>>;
   onScrapeComplete: (query: string, signal?: AbortSignal) => Promise<void>
+  // Section to open on arrival (the KB page's `?section=<id>`, e.g. from a
+  // KB suggestion's "Add to knowledge base"). Unknown ids are ignored.
+  focusSectionId?: string | null
 }) {
   const [sections, setSections] = useState<Section[]>(data.sections)
   const [activeSec, setActiveSec] = useState(data.sections[0]?.id || "overview")
@@ -997,6 +1001,17 @@ export function KnowledgeBaseTab({
 
   const flashCls = (id: string) =>
     flashId === id ? "bg-primary/10 ring-2 ring-primary/40 rounded-lg" : ""
+
+  // Open the requested section once per requested id: select it, then reuse
+  // the search jump's flash + scroll so the user sees where they landed.
+  const focusedRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!focusSectionId || focusedRef.current === focusSectionId) return
+    if (!sections.some((s) => s.id === focusSectionId)) return
+    focusedRef.current = focusSectionId
+    setActiveSec(focusSectionId)
+    setFlashId(`kb-section-${focusSectionId}`)
+  }, [focusSectionId, sections])
 
   const jumpToHit = (hit: SearchHit) => {
     setActiveSec(hit.sectionId)
@@ -1438,7 +1453,7 @@ export function KnowledgeBaseTab({
         )}
 
         {sec && (
-          <Card>
+          <Card id={`kb-section-${sec.id}`} className={cn("scroll-mt-6 transition-all duration-500", flashId === `kb-section-${sec.id}` && "ring-2 ring-primary/40")}>
             <CardHeader className="pb-2">
               <div className="flex items-center gap-2">
                 <span className="text-primary">{renderSecIcon(sec)}</span>
