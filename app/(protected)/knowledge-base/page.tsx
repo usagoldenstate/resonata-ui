@@ -1,6 +1,7 @@
 "use client"
 
-import { useState, useEffect, useRef, useMemo } from "react"
+import { Suspense, useState, useEffect, useRef, useMemo } from "react"
+import { useSearchParams } from "next/navigation"
 import { Save, Check, AlertCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -31,9 +32,21 @@ import {
   type Room,
 } from "@/components/knowledge-base/knowledge-base-tab"
 
+// useSearchParams requires a Suspense boundary during prerender, so the page
+// component just wraps the real one.
 export default function KnowledgeBasePage() {
+  return (
+    <Suspense fallback={null}>
+      <KnowledgeBasePageInner />
+    </Suspense>
+  )
+}
+
+function KnowledgeBasePageInner() {
   const { hotelId, hotels, loading: hotelLoading, accessState, refresh } =
     useHotel()
+  // `?section=<id>` opens that editor section (KB Suggestions links here).
+  const focusSectionId = useSearchParams().get("section")
   const { isPlatformAdmin } = useCurrentUser()
   const [data, setData] = useState<PropertyData>(emptyKnowledgeBase)
   const [loadState, setLoadState] = useState<"idle" | "loading" | "ready" | "error">("idle")
@@ -311,7 +324,12 @@ export default function KnowledgeBasePage() {
 
         {/* Content */}
         <div className="flex-1 overflow-auto bg-muted/30">
-          <KnowledgeBaseTab data={data} setData={setData} onScrapeComplete={handleScrapeComplete} />
+          <KnowledgeBaseTab
+            data={data}
+            setData={setData}
+            onScrapeComplete={handleScrapeComplete}
+            focusSectionId={focusSectionId}
+          />
         </div>
       </div>
     </div>

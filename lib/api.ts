@@ -1974,6 +1974,94 @@ export function fetchFaqOccurrences(
   )
 }
 
+// ── Knowledge base suggestions (KB Suggestions page) ────────────────────────
+//
+// Questions the voice agent could not answer for lack of information, turned
+// into suggested knowledge base additions after each reservations-line call
+// (backend api/kb_suggestions.py). Hotel-scoped: every call sends hotel_id.
+
+export type KbSuggestionStatus = "open" | "resolved" | "dismissed"
+
+export type KbSuggestionCounts = Record<KbSuggestionStatus, number>
+
+export type KbSuggestion = {
+  id: string
+  question: string
+  missing_info: string
+  guidance: string // what kind of information to add (never the answer)
+  suggested_section: string | null // KB editor section id
+  suggested_section_title: string | null
+  status: KbSuggestionStatus
+  occurrence_count: number // calls on which a guest asked this
+  // Calls transferred to staff BECAUSE of this question.
+  transferred_count: number
+  first_asked_at: string
+  last_asked_at: string
+  resolved_at: string | null // when it was last marked done / dismissed
+  resolved_by_email: string | null
+  created_at: string
+}
+
+// Every suggestion of one status, ordered by transferred calls, then calls,
+// then recency. `counts` covers all three statuses.
+export type KbSuggestionListResponse = {
+  items: KbSuggestion[]
+  counts: KbSuggestionCounts
+}
+
+export type KbSuggestionOccurrence = {
+  id: string
+  question_text: string | null // the guest's question; null when redacted for privacy
+  asked_at: string
+  led_to_transfer: boolean
+  call_transferred: boolean
+  transfer_department_name: string | null
+  call_record_id: string
+  provider_call_id: string | null // the id the Call Log search filters on
+}
+
+export type KbSuggestionOccurrencesResponse = {
+  total: number
+  occurrences: KbSuggestionOccurrence[] // newest first
+}
+
+export function fetchKbSuggestions(
+  params: { hotel_id: string; status: KbSuggestionStatus },
+  opts: Pick<Options, "signal"> = {},
+) {
+  return api<KbSuggestionListResponse>(withQuery("/api/v1/kb-suggestions", params), opts)
+}
+
+export function fetchKbSuggestionCounts(
+  params: { hotel_id: string },
+  opts: Pick<Options, "signal"> = {},
+) {
+  return api<KbSuggestionCounts>(withQuery("/api/v1/kb-suggestions/counts", params), opts)
+}
+
+export function fetchKbSuggestionOccurrences(
+  params: { hotel_id: string; suggestion_id: string; limit?: number; offset?: number },
+  opts: Pick<Options, "signal"> = {},
+) {
+  const { suggestion_id, ...query } = params
+  return api<KbSuggestionOccurrencesResponse>(
+    withQuery(`/api/v1/kb-suggestions/${encodeURIComponent(suggestion_id)}/occurrences`, query),
+    opts,
+  )
+}
+
+// Resolve ("Mark as done"), dismiss or reopen. Returns the refreshed counts.
+export function updateKbSuggestionStatus(
+  hotelId: string,
+  suggestionId: string,
+  status: KbSuggestionStatus,
+) {
+  return api<KbSuggestionCounts>(
+    withQuery(`/api/v1/kb-suggestions/${encodeURIComponent(suggestionId)}`, { hotel_id: hotelId }),
+    { method: "PATCH", body: { status } },
+  )
+}
+
 // ── Demo hotel builder (Demo Hotels page) ───────────────────────────────────
 //
 // Lets a platform admin spin up (or refresh) a mock-PMS demo hotel from a

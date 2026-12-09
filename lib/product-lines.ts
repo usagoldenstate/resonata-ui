@@ -52,6 +52,8 @@ const LINE_RULES: LineRule[] = [
   { line: "reservations", matches: (pathname) => pathname === "/" },
   { line: "reservations", matches: prefix("/reporting") },
   { line: "reservations", matches: prefix("/faqs") },
+  // Built from reservations-line calls only (sales calls are not analyzed).
+  { line: "reservations", matches: prefix("/knowledge-suggestions") },
   { line: "reservations", matches: prefix("/room-mapping") },
   { line: "sales", matches: prefix("/sales-inquiries") },
 ]

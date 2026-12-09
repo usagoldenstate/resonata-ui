@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useClerk } from "@clerk/nextjs"
+import useSWR from "swr"
 import {
   LayoutDashboard,
   MessageSquareText,
@@ -14,6 +15,7 @@ import {
   DollarSign,
   HelpCircle,
   Building2,
+  Lightbulb,
   Bed,
   Mic,
   Settings,
@@ -24,6 +26,8 @@ import {
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { fetchKbSuggestionCounts } from "@/lib/api"
+import { KB_SUGGESTIONS_ROUTE, kbSuggestionCountsKey } from "@/lib/kb-suggestions"
 import { useCurrentUser } from "@/lib/current-user-context"
 import { featureFlags } from "@/lib/env"
 import { organizationScopeLabel, useHotel } from "@/lib/hotel-context"
@@ -37,7 +41,8 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/s
 
 type Accent = "insights" | "agent"
 
-type NavItem = { label: string; href: string; icon: ReactNode; visible: boolean }
+// `badge` names a live count shown next to the label (resolved per render).
+type NavItem = { label: string; href: string; icon: ReactNode; visible: boolean; badge?: "kbSuggestions" }
 type NavSection = { label: string; accent: Accent; items: NavItem[] }
 
 // Everything reporting-flavored — the dashboard, call log, per-metric reports,
@@ -64,6 +69,7 @@ const sections: NavSection[] = [
     accent: "agent",
     items: [
       { label: "Knowledge Base", href: "/knowledge-base", icon: <Building2 className="w-4 h-4" />, visible: true },
+      { label: "KB Suggestions", href: KB_SUGGESTIONS_ROUTE, icon: <Lightbulb className="w-4 h-4" />, visible: true, badge: "kbSuggestions" },
       { label: "Room Mapping", href: "/room-mapping", icon: <Bed className="w-4 h-4" />, visible: true },
       { label: "Agent Configuration", href: "/agent-config", icon: <Mic className="w-4 h-4" />, visible: true },
     ],
@@ -92,7 +98,7 @@ const ACCENT: Record<Accent, { label: string; activeText: string; activeBg: stri
 export function Sidebar() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const pathname = usePathname()
-  const { hotels, organizations, scope, setScope, loading, accessState, scopeLines } = useHotel()
+  const { hotels, organizations, scope, setScope, loading, accessState, scopeLines, hotelId } = useHotel()
   // Items tied to one product line show only when the scope has that line
   // (the same rule the protected layout's page guard enforces). Until the
   // hotel list loads, line-specific items stay hidden rather than flashing a
@@ -100,6 +106,16 @@ export function Sidebar() {
   const lineVisible = (href: string) =>
     scopeLines ? routeAvailable(href, scopeLines) : lineRequiredFor(href) === null
   // Scope select value: "hotel:<id>" or "org:<id>".
+  // Open KB suggestions for the selected hotel (single-hotel scope only — the
+  // page itself is single-hotel). Shares its SWR key with the page, which
+  // revalidates it after every status change.
+  const kbSuggestionsVisible = Boolean(hotelId) && lineVisible(KB_SUGGESTIONS_ROUTE)
+  const { data: kbCounts } = useSWR(
+    kbSuggestionsVisible && hotelId ? kbSuggestionCountsKey(hotelId) : null,
+    ([, hid]) => fetchKbSuggestionCounts({ hotel_id: hid }),
+  )
+  const badgeCount = (badge: NavItem["badge"]): number =>
+    badge === "kbSuggestions" ? kbCounts?.open ?? 0 : 0
   const scopeValue = scope ? (scope.kind === "hotel" ? `hotel:${scope.hotelId}` : `org:${scope.organizationId}`) : ""
   const independentHotels = hotels.filter((h) => !h.organization_id)
   const { isPlatformAdmin } = useCurrentUser()
@@ -208,6 +224,18 @@ export function Sidebar() {
                           {item.icon}
                         </span>
                         <span className="flex-1 truncate">{item.label}</span>
+                        {badgeCount(item.badge) > 0 ? (
+                          <span
+                            className={cn(
+                              "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none",
+                              accent.activeBg,
+                              accent.activeText,
+                            )}
+                            aria-label={`${badgeCount(item.badge)} open`}
+                          >
+                            {badgeCount(item.badge)}
+                          </span>
+                        ) : null}
                       </Link>
                     </li>
                   )
