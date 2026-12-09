@@ -72,7 +72,7 @@ export function LinesStep({ ctx }: { ctx: StepContext }) {
     <div className="space-y-6">
       <StepCard
         title="Which lines does this hotel run?"
-        description="Reservations answers guests booking a room. Sales intake answers the sales department's no-answer forward and records event inquiries."
+        description="The guest line answers guests calling the hotel. Sales intake answers the sales department's no-answer forward and records event inquiries."
       >
         <div className="grid gap-2 sm:grid-cols-3">
           {LINE_CHOICES.map((choice) => (
@@ -104,7 +104,7 @@ export function LinesStep({ ctx }: { ctx: StepContext }) {
       </StepCard>
       {hasReservations ? (
         <StepCard
-          title="What does the reservations line do?"
+          title="What does the guest line agent do?"
           description="Choose informational only for a hotel that wants its calls answered and routed, but keeps bookings with its own staff."
         >
           <div className="grid gap-2 sm:grid-cols-2">

@@ -141,7 +141,9 @@ export default function Dashboard() {
     loading: hotelLoading,
     error: hotelError,
     accessState,
+    scopeLines,
   } = useHotel()
+  const showBookingCards = scopeLines?.bookings !== false
 
   const [primaryTimespan, setPrimaryTimespan] = useState("30")
   // Only the custom range is stored; preset ranges are derived per render so
@@ -458,6 +460,10 @@ export default function Dashboard() {
             </CardContent>
           </Card>
 
+          {/* Booking cards: an informational-only hotel takes no bookings, so
+              these could only be empty and their reports are hidden for it. */}
+          {showBookingCards && (
+          <>
           {/* Conversion Rate Section */}
           <Link href="/reporting/revenue" className="block">
             <Card className="metric-card border-border hover:border-primary/35 hover:shadow-md transition-[border-color,box-shadow] duration-200 cursor-pointer group h-full py-0">
@@ -598,6 +604,8 @@ export default function Dashboard() {
               </CardContent>
             </Card>
           </Link>
+          </>
+          )}
         </div>
         <section aria-label="Workspace shortcuts" className="mt-7 flex flex-col gap-6 rounded-2xl bg-[#0e0e10] p-6 text-[#f7f6f2] lg:flex-row lg:items-center lg:justify-between">
           <div>

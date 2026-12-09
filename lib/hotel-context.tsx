@@ -38,6 +38,9 @@ export type HotelListItem = {
   // Which products the hotel bought. Optional so an older backend without the
   // field still works — a missing value reads as "reservations".
   lines?: HotelLines
+  // The guest line only answers questions and transfers (no bookings).
+  // Optional for the same reason; missing reads as false.
+  informational_only?: boolean
 }
 
 export type HotelScope =

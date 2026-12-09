@@ -57,7 +57,7 @@ export function TelephonyStep({ ctx }: { ctx: StepContext }) {
   const skipWarnings: string[] = []
   if (includesReservations(linesMode) && !detail.agent_phone_number) {
     skipWarnings.push(
-      "Skipping leaves the reservations line without a number: no calls reach this hotel's reservations agent until one is set.",
+      "Skipping leaves the guest line without a number: no calls reach this hotel's guest line agent until one is set.",
     )
   }
   if (salesPending) {
@@ -72,13 +72,13 @@ export function TelephonyStep({ ctx }: { ctx: StepContext }) {
     const reservations = includesReservations(linesMode) ? reservationsNumber.trim() : ""
     const sales = includesSales(linesMode) ? salesNumber.trim() : ""
     if (reservations && !E164_RE.test(reservations)) {
-      return "The reservations agent number must be E.164, e.g. +14075551234."
+      return "The guest line agent number must be E.164, e.g. +14075551234."
     }
     if (sales && !E164_RE.test(sales)) {
       return "The sales agent number must be E.164, e.g. +14075551234."
     }
     if (reservations && reservations === sales) {
-      return "The reservations and sales agent numbers must differ — one number is one line."
+      return "The guest line and sales agent numbers must differ — one number is one line."
     }
     return null
   }
@@ -129,11 +129,11 @@ export function TelephonyStep({ ctx }: { ctx: StepContext }) {
     <div className="space-y-6">
       {includesReservations(linesMode) ? (
         <StepCard
-          title="Reservations number"
-          description="The phone number the AI agent answers for reservations. Calls to it come in through the LiveKit SIP trunk and are matched to this hotel by the number dialed."
+          title="Guest line number"
+          description="The phone number the AI agent answers for guests. Calls to it come in through the LiveKit SIP trunk and are matched to this hotel by the number dialed."
         >
           <Field
-            label="Reservations agent number"
+            label="Guest line agent number"
             htmlFor="agentPhoneNumber"
             hint="E.164. It can belong to only one hotel, and can differ from the guest-facing number when the hotel forwards its own line here. A wrong number means callers reach no one — make a test call after saving."
           >
@@ -173,7 +173,7 @@ export function TelephonyStep({ ctx }: { ctx: StepContext }) {
           <Field
             label="Sales agent number"
             htmlFor="salesAgentPhoneNumber"
-            hint="E.164, and must differ from the reservations number. Saving it is what turns the sales line on — the backend refuses to enable the line without its number."
+            hint="E.164, and must differ from the guest line number. Saving it is what turns the sales line on — the backend refuses to enable the line without its number."
           >
             <Input
               id="salesAgentPhoneNumber"

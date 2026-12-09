@@ -228,9 +228,9 @@ export function PersonaStep({ ctx }: { ctx: StepContext }) {
         </div>
         {showReservations ? (
           <Field
-            label="Reservations line opening"
+            label="Guest line opening"
             htmlFor="firstMessage"
-            hint="What callers to the reservations line hear first. Leave the default unless the hotel wants different wording. A recording disclosure is appended automatically."
+            hint="What callers to the guest line hear first. Leave the default unless the hotel wants different wording. A recording disclosure is appended automatically."
           >
             <Textarea
               id="firstMessage"

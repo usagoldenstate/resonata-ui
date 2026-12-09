@@ -204,6 +204,7 @@ export default function SettingsPage() {
   // Which products the hotel bought (platform-admin only). Sections below
   // follow the SAVED value, so fields don't vanish mid-edit.
   const [productLines, setProductLines] = useState<HotelLines>("reservations")
+  const [informationalOnly, setInformationalOnly] = useState(false)
   // Sales team roster — operator-editable (unlike the sales-line fields
   // above). Edited as tags; normalized server-side on save.
   const [salesRepNames, setSalesRepNames] = useState<string[]>([])
@@ -233,6 +234,7 @@ export default function SettingsPage() {
     setSalesRecordingLinkEnabled(d.sales_recording_link_enabled ?? true)
     setSalesAgentPhoneNumber(d.sales_agent_phone_number ?? "")
     setProductLines(d.lines ?? "reservations")
+    setInformationalOnly(d.informational_only ?? false)
     setSalesRepNames(d.sales_rep_names ?? [])
     setIgnoredNumbers(d.sales_ignored_caller_numbers ?? [])
     setFollowUpReminder(d.sales_follow_up_reminder ?? DEFAULT_FOLLOW_UP_REMINDER)
@@ -300,7 +302,8 @@ export default function SettingsPage() {
           (organizationId || null) !== (detail.organization_id ?? null) ||
           salesLineEnabled !== (detail.sales_line_enabled ?? false) ||
           salesRecordingLinkEnabled !== (detail.sales_recording_link_enabled ?? true) ||
-          productLines !== (detail.lines ?? "reservations"))))
+          productLines !== (detail.lines ?? "reservations") ||
+          informationalOnly !== (detail.informational_only ?? false))))
 
   useEffect(
     () =>
@@ -355,7 +358,7 @@ export default function SettingsPage() {
       }
       const reservations = agentPhoneNumber.trim()
       if (reservations && reservations === salesAgentPhoneNumber.trim()) {
-        toast.error("The reservations and sales agent numbers must differ — one number is one line.")
+        toast.error("The guest and sales agent numbers must differ — one number is one line.")
         return
       }
       setShowNumberConfirm(true)
@@ -455,6 +458,9 @@ export default function SettingsPage() {
         }
         // Validated together with the sales-line switch, so adding the sales
         // line and switching it on can be one save.
+        if (informationalOnly !== (detail.informational_only ?? false)) {
+          pfBody.informational_only = informationalOnly
+        }
         if (productLines !== (detail.lines ?? "reservations")) {
           pfBody.lines = productLines
         }
@@ -569,7 +575,7 @@ export default function SettingsPage() {
                   ))}
                   <p>
                     A number that is already set up in LiveKit (for example, one moving between
-                    this hotel&apos;s reservations and sales lines) follows the change on the next
+                    this hotel&apos;s guest and sales lines) follows the change on the next
                     call. A brand-new number, or one you remove, also needs the LiveKit telephony
                     provisioning re-run. Either way, make a test call to the number.
                   </p>
@@ -1207,11 +1213,12 @@ export default function SettingsPage() {
                         </div>
                         <div>
                           <CardTitle className="text-base">
-                            Phone line setup
+                            Phone lines and agent mode
                           </CardTitle>
                           <CardDescription className="text-xs">
-                            Which phone lines this hotel uses and whether sales
-                            intake is active.
+                            Which phone lines this hotel uses, what the
+                            reservations agent does, and whether sales intake
+                            is active.
                           </CardDescription>
                         </div>
                       </div>
@@ -1230,12 +1237,12 @@ export default function SettingsPage() {
                         options={[
                           {
                             value: "reservations",
-                            label: "Reservations line only",
+                            label: "Guest line only",
                           },
                           { value: "sales", label: "Sales line only" },
                           {
                             value: "both",
-                            label: "Reservations and sales lines",
+                            label: "Guest and sales lines",
                           },
                         ]}
                       />
@@ -1243,63 +1250,101 @@ export default function SettingsPage() {
                         Choose the lines available to this hotel. Disable sales
                         intake before removing the sales line.
                       </p>
-                      <div className="flex items-center justify-between gap-4 rounded-md border border-border px-3 py-2">
-                        <div className="space-y-0.5">
-                          <Label htmlFor="salesLineEnabled" className="text-sm">
-                            Sales line enabled
+                      {lineSetOf(productLines).reservations && (
+                        <div className="space-y-2">
+                          <Label
+                            htmlFor="reservationsAgentMode"
+                            className="text-xs text-muted-foreground"
+                          >
+                            Guest line agent
                           </Label>
+                          <OptionSelect
+                            id="reservationsAgentMode"
+                            value={informationalOnly ? "informational" : "bookings"}
+                            onValueChange={(v) =>
+                              setInformationalOnly(v === "informational")
+                            }
+                            options={[
+                              { value: "bookings", label: "Takes bookings" },
+                              {
+                                value: "informational",
+                                label: "Informational only",
+                              },
+                            ]}
+                          />
                           <p className="text-[11px] text-muted-foreground">
-                            When disabled, the agent cannot take new sales
-                            inquiries.
+                            {informationalOnly
+                              ? "The agent answers questions from the knowledge base and transfers callers. It cannot check availability, book, change or cancel, and makes no PMS calls. Make sure a transfer department covers reservations."
+                              : "The agent checks availability, quotes rates and sends booking links, plus any cancellations and changes set up for this hotel."}
                           </p>
                         </div>
-                        <Switch
-                          id="salesLineEnabled"
-                          checked={salesLineEnabled}
-                          onCheckedChange={setSalesLineEnabled}
-                          disabled={
-                            !salesLineEnabled &&
-                            (!lineSetOf(productLines).sales ||
-                              !detail?.sales_departments?.some(
-                                (d) => d.to.length > 0,
-                              ) ||
-                              !salesAgentPhoneNumber.trim())
-                          }
-                        />
-                      </div>
-                      <div className="flex items-center justify-between gap-4 rounded-md border border-border px-3 py-2">
-                        <div className="space-y-0.5">
-                          <Label htmlFor="salesRecordingLinkEnabled" className="text-sm">
-                            Link recordings in sales emails
-                          </Label>
-                          <p className="text-[11px] text-muted-foreground">
-                            Anyone with the email can play the call for 30 days
-                            without signing in. Turning this off stops links
-                            already sent.
-                          </p>
-                        </div>
-                        <Switch
-                          id="salesRecordingLinkEnabled"
-                          checked={salesRecordingLinkEnabled}
-                          onCheckedChange={setSalesRecordingLinkEnabled}
-                        />
-                      </div>
-                      {!salesLineEnabled && (
-                        <p className="text-[11px] text-muted-foreground">
-                          To enable sales, include Sales in Lines, set the sales
-                          agent phone number below, and save at least one inquiry
-                          email recipient in Agent Configuration → Sales.
-                        </p>
                       )}
-                      <Link
-                        href="/agent-config#sales"
-                        className="text-sm text-primary underline underline-offset-4"
-                        onClick={(e) => {
-                          if (!confirmDiscardUnsaved()) e.preventDefault()
-                        }}
-                      >
-                        Configure sales inquiry recipients ↗
-                      </Link>
+                      {/* Sales controls only matter when the hotel has a sales line.
+                          Still shown while the line is on, so it can be switched
+                          off before the sales line is removed. */}
+                      {(lineSetOf(productLines).sales || salesLineEnabled) && (
+                        <>
+                          <div className="flex items-center justify-between gap-4 rounded-md border border-border px-3 py-2">
+                            <div className="space-y-0.5">
+                              <Label htmlFor="salesLineEnabled" className="text-sm">
+                                Sales line enabled
+                              </Label>
+                              <p className="text-[11px] text-muted-foreground">
+                                When disabled, the agent cannot take new sales
+                                inquiries.
+                              </p>
+                            </div>
+                            <Switch
+                              id="salesLineEnabled"
+                              checked={salesLineEnabled}
+                              onCheckedChange={setSalesLineEnabled}
+                              disabled={
+                                !salesLineEnabled &&
+                                (!lineSetOf(productLines).sales ||
+                                  !detail?.sales_departments?.some(
+                                    (d) => d.to.length > 0,
+                                  ) ||
+                                  !salesAgentPhoneNumber.trim())
+                              }
+                            />
+                          </div>
+                          {salesLineEnabled && (
+                            <div className="flex items-center justify-between gap-4 rounded-md border border-border px-3 py-2">
+                              <div className="space-y-0.5">
+                                <Label htmlFor="salesRecordingLinkEnabled" className="text-sm">
+                                  Link recordings in sales emails
+                                </Label>
+                                <p className="text-[11px] text-muted-foreground">
+                                  Anyone with the email can play the call for 30 days
+                                  without signing in. Turning this off stops links
+                                  already sent.
+                                </p>
+                              </div>
+                              <Switch
+                                id="salesRecordingLinkEnabled"
+                                checked={salesRecordingLinkEnabled}
+                                onCheckedChange={setSalesRecordingLinkEnabled}
+                              />
+                            </div>
+                          )}
+                          {!salesLineEnabled && (
+                            <p className="text-[11px] text-muted-foreground">
+                              To enable sales, include Sales in Lines, set the sales
+                              agent phone number below, and save at least one inquiry
+                              email recipient in Agent Configuration → Sales.
+                            </p>
+                          )}
+                          <Link
+                            href="/agent-config#sales"
+                            className="text-sm text-primary underline underline-offset-4"
+                            onClick={(e) => {
+                              if (!confirmDiscardUnsaved()) e.preventDefault()
+                            }}
+                          >
+                            Configure sales inquiry recipients ↗
+                          </Link>
+                        </>
+                      )}
                     </CardContent>
                   </Card>
                   <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -1307,7 +1352,7 @@ export default function SettingsPage() {
                       <Card>
                         <CardHeader>
                           <CardTitle className="text-base">
-                            Reservations phone connection
+                            Guest line phone connection
                           </CardTitle>
                         </CardHeader>
                         <CardContent>

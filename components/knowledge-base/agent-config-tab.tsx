@@ -406,7 +406,7 @@ function DepartmentCard({
               <span className="block text-xs text-muted-foreground mt-0.5">
                 If the caller wants a transfer but no other department&apos;s
                 situations match, the agent routes here. Choose one default
-                destination for the reservations line.
+                destination for the guest line.
               </span>
             </span>
           </label>
@@ -865,10 +865,10 @@ export function AgentConfigTab({
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <MessageSquareQuote className="w-4 h-4 text-primary" />
-            Reservations Greeting
+            Guest Line Greeting
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            What the agent says when it answers the reservations line. Leave it
+            What the agent says when it answers the guest line. Leave it
             empty to use the default shown below.
           </p>
         </CardHeader>
@@ -1192,7 +1192,7 @@ export function AgentConfigTab({
               </CardTitle>
               <p className="text-sm text-muted-foreground">
                 {lines?.reservations && lines?.sales
-                  ? "The agent's name is shared by the reservations and sales lines"
+                  ? "The agent's name is shared by the guest and sales lines"
                   : "Customize your AI agent's identity"}
               </p>
             </CardHeader>

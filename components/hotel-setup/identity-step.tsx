@@ -92,8 +92,8 @@ function percentToBasisPoints(value: string): number | null {
 export const LINE_CHOICES: Array<{ value: LinesMode; label: string; blurb: string }> = [
   {
     value: "reservations",
-    label: "Reservations only",
-    blurb: "One number. The agent quotes availability and sends the booking link.",
+    label: "Guest line only",
+    blurb: "One number for guests. The agent takes bookings, or only answers questions and transfers.",
   },
   {
     value: "sales",
@@ -103,7 +103,7 @@ export const LINE_CHOICES: Array<{ value: LinesMode; label: string; blurb: strin
   {
     value: "both",
     label: "Both lines",
-    blurb: "A reservations number and a separate sales intake number.",
+    blurb: "A guest line number and a separate sales intake number.",
   },
 ]
 

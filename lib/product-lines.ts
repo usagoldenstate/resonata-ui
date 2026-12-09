@@ -10,32 +10,43 @@
 
 export type HotelLines = "reservations" | "sales" | "both"
 
-export type LineSet = { reservations: boolean; sales: boolean }
+// `bookings` narrows `reservations`: the guest line is there AND its agent
+// takes bookings. An informational-only hotel has the line (call log, FAQs,
+// call metrics) but none of the booking reports, which could only be empty.
+export type LineSet = { reservations: boolean; sales: boolean; bookings: boolean }
 
 // A hotel row from an older backend carries no `lines`; every hotel onboarded
 // before the field existed is a reservations hotel, so that is the fallback.
-export function lineSetOf(lines: HotelLines | null | undefined): LineSet {
+export function lineSetOf(
+  lines: HotelLines | null | undefined,
+  informationalOnly: boolean | null | undefined = false,
+): LineSet {
   const value = lines ?? "reservations"
+  const reservations = value === "reservations" || value === "both"
   return {
-    reservations: value === "reservations" || value === "both",
+    reservations,
     sales: value === "sales" || value === "both",
+    bookings: reservations && !informationalOnly,
   }
 }
 
 // The union across a scope (one hotel, or an organization's hotels): a page is
 // available when at least one hotel in the scope has its line. Null while the
 // hotel list has not loaded yet.
-export function scopeLineSet(hotels: { lines?: HotelLines | null }[]): LineSet | null {
+export function scopeLineSet(
+  hotels: { lines?: HotelLines | null; informational_only?: boolean | null }[],
+): LineSet | null {
   if (hotels.length === 0) return null
   return hotels.reduce<LineSet>(
     (acc, h) => {
-      const own = lineSetOf(h.lines)
+      const own = lineSetOf(h.lines, h.informational_only)
       return {
         reservations: acc.reservations || own.reservations,
         sales: acc.sales || own.sales,
+        bookings: acc.bookings || own.bookings,
       }
     },
-    { reservations: false, sales: false },
+    { reservations: false, sales: false, bookings: false },
   )
 }
 
@@ -50,6 +61,10 @@ const prefix = (p: string) => (pathname: string) =>
 const LINE_RULES: LineRule[] = [
   { line: "sales", matches: prefix("/agent-config/sales-script") },
   { line: "reservations", matches: (pathname) => pathname === "/" },
+  // Booking-only reports, listed before the /reporting prefix they sit under:
+  // the first matching rule wins.
+  { line: "bookings", matches: prefix("/reporting/revenue") },
+  { line: "bookings", matches: prefix("/reporting/not-booked") },
   { line: "reservations", matches: prefix("/reporting") },
   { line: "reservations", matches: prefix("/faqs") },
   { line: "reservations", matches: prefix("/room-mapping") },

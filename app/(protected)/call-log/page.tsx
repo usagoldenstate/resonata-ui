@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useEffect, useRef, useState, Fragment } from "react"
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, Fragment } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import useSWR from "swr"
@@ -20,6 +20,8 @@ import {
   Link2,
   Loader2,
   Megaphone,
+  MessageCircleQuestion,
+  MessagesSquare,
   Phone,
   PhoneForwarded,
   Search,
@@ -44,7 +46,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectSeparator,
   SelectTrigger,
   SelectValue,
@@ -55,6 +59,7 @@ import { Sidebar } from "@/components/sidebar"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
 import {
   ApiError,
+  type AgentMode,
   type CallLine,
   type CallListItem,
   type CallOutcomeFilter,
@@ -67,6 +72,7 @@ import {
   deleteCall,
   fetchCallDetail,
   fetchCallStats,
+  fetchCallReasons,
   fetchCalls,
   fetchNotBookedTaxonomy,
 } from "@/lib/api"
@@ -90,14 +96,31 @@ type CancellationChoice =
   | "cancellation_cancelled"
   | "cancellation_attempted"
   | "cancellation_needs_verification"
-type OutcomeFilter = "all" | CallOutcomeFilter | TransferChoice | CancellationChoice
+type OutcomeFilter =
+  | "all"
+  | CallOutcomeFilter
+  | "knowledge_gap"
+  | TransferChoice
+  | CancellationChoice
 
-const outcomeFilterOptions: Array<{ value: OutcomeFilter; label: string }> = [
+// `for` says which guest-line agent an outcome belongs to: booking outcomes
+// never apply to an informational call and the reverse, so the dropdown only
+// lists the ones the calls on screen can have.
+const outcomeFilterOptions: Array<{
+  value: OutcomeFilter
+  label: string
+  for?: AgentMode
+}> = [
   { value: "all", label: "All outcomes" },
-  { value: "booked", label: "Booked" },
-  { value: "link_sent", label: "Link Sent" },
-  { value: "not_booked", label: "Not Booked" },
-  { value: "not_bookable", label: "Not Bookable" },
+  { value: "booked", label: "Booked", for: "bookings" },
+  { value: "link_sent", label: "Link Sent", for: "bookings" },
+  { value: "not_booked", label: "Not Booked", for: "bookings" },
+  { value: "not_bookable", label: "Not Bookable", for: "bookings" },
+  { value: "answered", label: "Answered", for: "informational" },
+  { value: "transfer_only", label: "Transfer only", for: "informational" },
+  { value: "unanswered", label: "Not answered", for: "informational" },
+  { value: "no_request", label: "No request", for: "informational" },
+  { value: "knowledge_gap", label: "Knowledge gap", for: "informational" },
   { value: "pending", label: "Pending" },
   { value: "transferred", label: "Transferred" },
   { value: "not_transferred", label: "Not transferred" },
@@ -126,10 +149,12 @@ function isCancellationChoice(filter: OutcomeFilter): filter is CancellationChoi
 // Splits the single dropdown value back into the backend query params.
 function outcomeFilterParams(filter: OutcomeFilter): {
   outcome?: CallOutcomeFilter
+  knowledge_gap?: boolean
   transferred?: boolean
   cancellation?: CancellationFilter
 } {
   if (filter === "all") return {}
+  if (filter === "knowledge_gap") return { knowledge_gap: true }
   if (filter === "transferred") return { transferred: true }
   if (filter === "not_transferred") return { transferred: false }
   if (isCancellationChoice(filter)) return { cancellation: cancellationChoiceParams[filter] }
@@ -140,12 +165,30 @@ function outcomeFilterParams(filter: OutcomeFilter): {
 // carry a sales inquiry instead of a booking outcome.
 const lineFilterOptions: Array<{ value: "all" | CallLine; label: string }> = [
   { value: "all", label: "All lines" },
-  { value: "reservations", label: "Reservations" },
+  { value: "reservations", label: "Guest" },
   { value: "sales", label: "Sales" },
 ]
 const lineFilterValues = new Set(lineFilterOptions.map((o) => o.value))
 
-function LineBadge({ line }: { line: CallLine }) {
+// Which agent answered a guest-line call (CallRecord.agent_mode). Only offered
+// when the calls in view include both kinds.
+const modeFilterOptions: Array<{ value: "all" | AgentMode; label: string }> = [
+  { value: "all", label: "All guest calls" },
+  { value: "bookings", label: "Bookings agent" },
+  { value: "informational", label: "Informational agent" },
+]
+
+// `showMode` names the agent on every guest-line badge; without it only the
+// informational ones are marked, so a bookings-only hotel reads plain "Guest".
+function LineBadge({
+  line,
+  agentMode,
+  showMode,
+}: {
+  line: CallLine
+  agentMode: AgentMode | null
+  showMode: boolean
+}) {
   if (line === "sales") {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2.5 py-1 text-xs font-medium text-warning">
@@ -157,7 +200,11 @@ function LineBadge({ line }: { line: CallLine }) {
   return (
     <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
       <Phone className="w-3 h-3" />
-      Reservations
+      {agentMode === "informational"
+        ? "Guest · Informational"
+        : showMode
+          ? "Guest · Bookings"
+          : "Guest"}
     </span>
   )
 }
@@ -165,7 +212,16 @@ function LineBadge({ line }: { line: CallLine }) {
 // Mirrors the backend's not-booked taxonomy categories.
 const notBookedReasonOptions = ["Price", "Availability", "Amenities", "Policy", "Other"]
 
-type OutcomeLabel = "Booked" | "Link Sent" | "Not Booked" | "Not Bookable" | "Pending"
+type OutcomeLabel =
+  | "Booked"
+  | "Link Sent"
+  | "Not Booked"
+  | "Not Bookable"
+  | "Pending"
+  | "Answered"
+  | "Transfer only"
+  | "Not answered"
+  | "No request"
 
 // Outcome precedence and evidence are resolved by the backend.
 function deriveOutcome(call: CallListItem): OutcomeLabel {
@@ -175,6 +231,10 @@ function deriveOutcome(call: CallListItem): OutcomeLabel {
     not_booked: "Not Booked",
     not_bookable: "Not Bookable",
     pending: "Pending",
+    answered: "Answered",
+    transfer_only: "Transfer only",
+    unanswered: "Not answered",
+    no_request: "No request",
   }
   return labels[call.outcome]
 }
@@ -186,11 +246,178 @@ function OutcomeBadge({ outcome }: { outcome: OutcomeLabel }) {
     "Not Booked": "bg-[#9ca3af]/10 text-[#6b7280] border border-[#9ca3af]/20 whitespace-nowrap",
     "Not Bookable": "bg-muted text-muted-foreground border border-border whitespace-nowrap",
     Pending: "bg-muted text-muted-foreground border border-border",
+    Answered: "bg-success/10 text-success border border-success/20",
+    "Transfer only": "bg-muted text-muted-foreground border border-border whitespace-nowrap",
+    "Not answered": "bg-warning/10 text-warning border border-warning/20 whitespace-nowrap",
+    "No request": "bg-muted text-muted-foreground border border-border whitespace-nowrap",
+  }
+  const titles: Partial<Record<OutcomeLabel, string>> = {
+    Answered: "The agent answered at least one of the caller's questions",
+    "Transfer only": "Handed to staff without the agent answering a question",
+    "Not answered": "The caller asked for something the agent neither answered nor transferred",
+    "No request": "The caller never asked for anything: silence, a hang-up or a wrong number",
   }
   return (
-    <span className={`px-3 py-1 rounded-full text-xs font-medium ${styles[outcome]}`}>
+    <span
+      className={`px-3 py-1 rounded-full text-xs font-medium ${styles[outcome]}`}
+      title={titles[outcome]}
+    >
       {outcome}
     </span>
+  )
+}
+
+// Additive tag on an informational call: the caller asked something about the
+// hotel that the agent could not answer — a prompt to add it to the knowledge base.
+function KnowledgeGapBadge() {
+  return (
+    <span
+      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border border-dashed border-destructive/40 text-destructive whitespace-nowrap"
+      title="The caller asked something about the hotel the agent could not answer"
+    >
+      <MessageCircleQuestion className="w-3 h-3" aria-hidden="true" />
+      Knowledge gap
+    </span>
+  )
+}
+
+// Everything an informational call was about, in the order it came up. The
+// reasons are equals: the backend stores them as a first plus the rest, but
+// nothing ranks them, so they are always shown as one list.
+function callReasonsOf(call: CallListItem): string[] {
+  const first = call.analytics?.call_reason
+  if (!first) return []
+  return [first, ...(call.analytics?.call_reason_secondary ?? [])]
+}
+
+function CallReasonChips({ reasons }: { reasons: string[] }) {
+  return (
+    <>
+      {reasons.map((name) => (
+        <span
+          key={name}
+          className="rounded bg-muted px-2 py-1 text-xs text-muted-foreground whitespace-nowrap"
+        >
+          {name}
+        </span>
+      ))}
+    </>
+  )
+}
+
+// The table's reasons cell. A call can have several reasons, and letting them
+// wrap made some rows three or four lines tall, so the cell stays one line:
+// as many chips as fit its fixed width, then a "+N" control for the rest.
+// "+N" opens only this cell (the chips wrap); the row's own click still opens
+// the whole call, so the two never fight.
+const REASONS_CELL_WIDTH = "w-64"
+// Room kept free for the "+N" control when not every chip fits.
+const MORE_CONTROL_WIDTH = 44
+
+function CallReasonsCell({ reasons }: { reasons: string[] }) {
+  const [open, setOpen] = useState(false)
+  // null = not measured yet: every chip is rendered once, off-screen in effect
+  // (clipped by overflow-hidden), so their widths can be read before paint.
+  const [fits, setFits] = useState<number | null>(null)
+  const rowRef = useRef<HTMLDivElement>(null)
+  const key = reasons.join("|")
+
+  useLayoutEffect(() => {
+    setFits(null)
+    setOpen(false)
+  }, [key])
+
+  useLayoutEffect(() => {
+    if (fits !== null || open) return
+    const row = rowRef.current
+    if (!row) return
+    const chips = Array.from(row.querySelectorAll<HTMLElement>("[data-chip]"))
+    const left = row.getBoundingClientRect().left
+    const rightEdge = (el: HTMLElement) => el.getBoundingClientRect().right - left
+    const width = row.clientWidth
+    let count = chips.length
+    if (chips.length > 0 && rightEdge(chips[chips.length - 1]) > width) {
+      count = chips.filter((chip) => rightEdge(chip) <= width - MORE_CONTROL_WIDTH).length
+      // Always show one, even if it alone is wider than the cell (it truncates).
+      count = Math.max(count, 1)
+    }
+    setFits(count)
+  }, [fits, open, key])
+
+  const chipClass = "rounded bg-muted px-2 py-1 text-xs text-muted-foreground whitespace-nowrap"
+  if (open) {
+    return (
+      <div className={`flex flex-wrap items-center gap-1.5 ${REASONS_CELL_WIDTH}`}>
+        {reasons.map((name) => (
+          <span key={name} className={chipClass}>
+            {name}
+          </span>
+        ))}
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation()
+            setOpen(false)
+          }}
+          className="rounded px-1.5 py-1 text-xs font-medium text-primary hover:underline"
+        >
+          Show less
+        </button>
+      </div>
+    )
+  }
+  const shown = fits === null ? reasons : reasons.slice(0, fits)
+  const hidden = reasons.length - shown.length
+  return (
+    <div
+      ref={rowRef}
+      className={`flex flex-nowrap items-center gap-1.5 overflow-hidden ${REASONS_CELL_WIDTH}`}
+    >
+      {shown.map((name) => (
+        <span
+          key={name}
+          data-chip
+          // Full width while measuring and when several fit; a lone chip wider
+          // than the cell is the only one allowed to shrink and truncate.
+          className={`${chipClass} ${fits !== null && shown.length === 1 ? "min-w-0 truncate" : "shrink-0"}`}
+          title={name}
+        >
+          {name}
+        </span>
+      ))}
+      {hidden > 0 && (
+        <button
+          type="button"
+          onClick={(event) => {
+            // The row's click opens the whole call; this opens only the reasons.
+            event.stopPropagation()
+            setOpen(true)
+          }}
+          title={reasons.slice(shown.length).join(", ")}
+          aria-label={`Show ${hidden} more call ${hidden === 1 ? "reason" : "reasons"}`}
+          className="shrink-0 rounded border border-border bg-card px-1.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+        >
+          +{hidden}
+        </button>
+      )}
+    </div>
+  )
+}
+
+// What an informational call was about, above its transcript.
+function CallReasonPanel({ call }: { call: CallListItem }) {
+  const reasons = callReasonsOf(call)
+  if (call.agent_mode !== "informational" || reasons.length === 0) return null
+  return (
+    <div className="mb-6">
+      <h4 className="text-sm font-semibold text-foreground mb-3">
+        {reasons.length === 1 ? "Call reason" : "Call reasons"}
+      </h4>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <CallReasonChips reasons={reasons} />
+        {call.analytics?.knowledge_gap && <KnowledgeGapBadge />}
+      </div>
+    </div>
   )
 }
 
@@ -763,6 +990,8 @@ function CallLogPageInner() {
     const param = searchParams.get("line")
     return param && lineFilterValues.has(param as CallLine) ? (param as CallLine) : "all"
   })
+  const [modeFilter, setModeFilter] = useState<"all" | AgentMode>("all")
+  const [callReasonFilter, setCallReasonFilter] = useState("all")
   const [offset, setOffset] = useState(0)
   const effectiveLine: "all" | CallLine = salesOnly
     ? "sales"
@@ -772,7 +1001,7 @@ function CallLogPageInner() {
   // The rate tiles always describe one line: sales calls never enter a
   // reservations denominator, so with "All lines" selected they still count
   // reservation calls only (the backend default) — say so on the tile.
-  const statsNoun = effectiveLine === "sales" ? "sales calls" : "reservation calls"
+  const statsNoun = effectiveLine === "sales" ? "sales calls" : "guest calls"
 
   // Debounce the search box so we query once the user pauses, not per keystroke.
   const debouncedSearch = useDebouncedValue(search, 300)
@@ -813,6 +1042,11 @@ function CallLogPageInner() {
   )
   const subcategoryOptions =
     (taxonomy ?? []).find((c) => c.name === notBookedReasonFilter)?.subcategories ?? []
+  // The closed list informational calls are classified into, in display order.
+  const { data: callReasons } = useSWR(["call-log-call-reasons"] as const, () =>
+    fetchCallReasons().then((response) => response.reasons),
+  )
+  const callReasonGroups = Array.from(new Set((callReasons ?? []).map((r) => r.group)))
 
   // A sales-only scope hides the outcome / not-booked controls, so their
   // state must not reach the request either: a filter picked on a
@@ -822,12 +1056,16 @@ function CallLogPageInner() {
   const appliedOutcomeFilter: OutcomeFilter = salesOnly ? "all" : outcomeFilter
   const appliedReasonFilter = salesOnly ? "all" : notBookedReasonFilter
   const appliedSubcategoryFilter = salesOnly ? "all" : notBookedSubcategoryFilter
+  // Likewise the informational filters never reach a sales view.
+  const guestView = effectiveLine !== "sales"
+  const appliedModeFilter: "all" | AgentMode = guestView ? modeFilter : "all"
+  const appliedCallReasonFilter = guestView ? callReasonFilter : "all"
 
   // Any filter or hotel change restarts pagination from the first page.
   useEffect(() => {
     setOffset(0)
     setExpandedRow(null)
-  }, [scopeKey, appliedOutcomeFilter, appliedReasonFilter, appliedSubcategoryFilter, dateFrom, dateTo, debouncedSearch, effectiveLine])
+  }, [scopeKey, appliedOutcomeFilter, appliedReasonFilter, appliedSubcategoryFilter, appliedModeFilter, appliedCallReasonFilter, dateFrom, dateTo, debouncedSearch, effectiveLine])
 
   const listKey = scopeKey
     ? ([
@@ -841,6 +1079,8 @@ function CallLogPageInner() {
         dateTo,
         debouncedSearch,
         effectiveLine,
+        appliedModeFilter,
+        appliedCallReasonFilter,
       ] as const)
     : null
   const {
@@ -848,7 +1088,7 @@ function CallLogPageInner() {
     isValidating: loading,
     error: errorRaw,
     mutate: refreshCalls,
-  } = useSWR(listKey, ([, ids, off, filter, reason, subcategory, from, to, q, line]) =>
+  } = useSWR(listKey, ([, ids, off, filter, reason, subcategory, from, to, q, line, mode, callReason]) =>
     fetchCalls({
       hotel_id: ids.split(","),
       limit: PAGE_SIZE,
@@ -860,6 +1100,8 @@ function CallLogPageInner() {
       date_to: to || undefined,
       q: q.trim() || undefined,
       line: line === "all" ? undefined : line,
+      agent_mode: mode === "all" ? undefined : mode,
+      call_reason: callReason === "all" ? undefined : callReason,
     }),
   )
   const error = errorRaw ? describeError(errorRaw) : null
@@ -952,6 +1194,8 @@ function CallLogPageInner() {
     appliedOutcomeFilter !== "all" ||
     appliedReasonFilter !== "all" ||
     appliedSubcategoryFilter !== "all" ||
+    appliedModeFilter !== "all" ||
+    appliedCallReasonFilter !== "all" ||
     dateFrom !== "" ||
     dateTo !== "" ||
     search.trim() !== "" ||
@@ -961,7 +1205,37 @@ function CallLogPageInner() {
   // Bookable = every call that had a verdict other than not_bookable. Pending
   // calls have no verdict yet, so they're left out of the denominator.
   const bookableCount = stats ? stats.booked + stats.link_sent + stats.not_booked : 0
-  const decidedCount = stats ? statsTotal - stats.pending : 0
+  // Which guest-line agents the calls in view ran under decides what the page
+  // shows: booking outcomes and not-booked reasons mean nothing on an
+  // informational call, and the reverse. The tiles' counts are the source
+  // (they span the whole period); the rows on screen cover the moment before
+  // the counts arrive.
+  const informationalCount = stats?.informational_calls ?? 0
+  const hasInformational =
+    informationalCount > 0 || items.some((call) => call.agent_mode === "informational")
+  const hasBookings = stats
+    ? statsTotal > informationalCount
+    : items.some((call) => call.line !== "sales" && call.agent_mode !== "informational")
+  const informationalOnly = hasInformational && !hasBookings
+  const mixedModes = hasInformational && hasBookings
+  // Real requests: informational calls that have been assessed and where the
+  // caller asked for something.
+  const informationalRequests = stats
+    ? stats.answered + stats.transfer_only + stats.unanswered
+    : 0
+  // Assessed bookings-agent calls only, so informational calls on a mixed
+  // scope never dilute the bookable rate.
+  const informationalPending = stats
+    ? informationalCount - informationalRequests - stats.no_request
+    : 0
+  const decidedCount = stats
+    ? statsTotal - informationalCount - (stats.pending - informationalPending)
+    : 0
+  const reasonHeader = informationalOnly
+    ? "Call Reasons"
+    : mixedModes
+      ? "Reason"
+      : "Not Booked Reason"
   // Cancellation reporting appears only once the period has cancellation
   // activity (the tile and the filter entries); an active cancellation filter
   // keeps its entries so the dropdown can still show and clear it.
@@ -995,7 +1269,27 @@ function CallLogPageInner() {
           />
           {/* Booking tiles are reservation concepts; a sales call never
               books or gets a link, so they would sit at 0% on a sales view. */}
-          {effectiveLine !== "sales" && (
+          {effectiveLine !== "sales" && hasInformational && (
+            <>
+              <StatTile
+                icon={MessagesSquare}
+                value={formatRate(stats?.answered ?? 0, informationalRequests)}
+                label="Answered by agent"
+                detail={
+                  stats
+                    ? `${stats.answered} of ${informationalRequests} calls with a request`
+                    : undefined
+                }
+              />
+              <StatTile
+                icon={MessageCircleQuestion}
+                value={(stats?.knowledge_gaps ?? 0).toLocaleString()}
+                label="Knowledge gaps"
+                detail="Hotel questions the agent could not answer"
+              />
+            </>
+          )}
+          {effectiveLine !== "sales" && !informationalOnly && (
             <>
               <StatTile
                 icon={CalendarCheck}
@@ -1014,9 +1308,9 @@ function CallLogPageInner() {
               {stats && stats.booked >= 1 && (
                 <StatTile
                   icon={BadgeCheck}
-                  value={formatRate(stats.booked, statsTotal)}
+                  value={formatRate(stats.booked, statsTotal - informationalCount)}
                   label="Booked"
-                  detail={`${stats.booked} of ${statsTotal} ${statsNoun}`}
+                  detail={`${stats.booked} of ${statsTotal - informationalCount} ${statsNoun}`}
                 />
               )}
             </>
@@ -1082,6 +1376,23 @@ function CallLogPageInner() {
               </SelectContent>
             </Select>
           )}
+          {guestView && mixedModes && (
+            <Select
+              value={modeFilter}
+              onValueChange={(value) => setModeFilter(value as "all" | AgentMode)}
+            >
+              <SelectTrigger className="w-48 bg-card border-border">
+                <SelectValue placeholder="All guest calls" />
+              </SelectTrigger>
+              <SelectContent>
+                {modeFilterOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           {/* Outcome and not-booked filters narrow on reservation analytics;
               a sales-only scope has none. */}
           {!salesOnly && (
@@ -1096,6 +1407,12 @@ function CallLogPageInner() {
                 <SelectContent>
                   {outcomeFilterOptions
                     .filter((option) => showCancellationFilter || !isCancellationChoice(option.value))
+                    .filter(
+                      (option) =>
+                        option.value === outcomeFilter ||
+                        !option.for ||
+                        (option.for === "informational" ? hasInformational : !informationalOnly),
+                    )
                     .map((option) => (
                       <Fragment key={option.value}>
                         {(option.value === firstTransferChoice ||
@@ -1105,6 +1422,29 @@ function CallLogPageInner() {
                     ))}
                 </SelectContent>
               </Select>
+              {(hasInformational || callReasonFilter !== "all") && (
+                <Select value={callReasonFilter} onValueChange={setCallReasonFilter}>
+                  <SelectTrigger className="w-56 bg-card border-border">
+                    <SelectValue placeholder="Call reasons" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Call reasons</SelectItem>
+                    {callReasonGroups.map((group) => (
+                      <SelectGroup key={group}>
+                        <SelectLabel>{group}</SelectLabel>
+                        {(callReasons ?? [])
+                          .filter((reason) => reason.group === group)
+                          .map((reason) => (
+                            <SelectItem key={reason.name} value={reason.name}>
+                              {reason.name}
+                            </SelectItem>
+                          ))}
+                      </SelectGroup>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              {(!informationalOnly || notBookedReasonFilter !== "all") && (
               <Select
                 value={notBookedReasonFilter}
                 onValueChange={(value) => {
@@ -1124,6 +1464,7 @@ function CallLogPageInner() {
                   ))}
                 </SelectContent>
               </Select>
+              )}
               {notBookedReasonFilter !== "all" && subcategoryOptions.length > 0 && (
                 <Select
                   value={notBookedSubcategoryFilter}
@@ -1167,6 +1508,8 @@ function CallLogPageInner() {
                 setOutcomeFilter("all")
                 setNotBookedReasonFilter("all")
                 setNotBookedSubcategoryFilter("all")
+                setModeFilter("all")
+                setCallReasonFilter("all")
                 setDateFrom("")
                 setDateTo("")
                 setDateTimespan("all")
@@ -1193,7 +1536,7 @@ function CallLogPageInner() {
                   <th className="p-4 font-medium">Call ID</th>
                   <th className="p-4 font-medium">Duration</th>
                   <th className="p-4 font-medium">Outcome</th>
-                  <th className="p-4 font-medium">Not Booked Reason</th>
+                  <th className="p-4 font-medium">{reasonHeader}</th>
                   <th className="p-4 font-medium">Notes</th>
                   {isPlatformAdmin && (
                     <th className="p-4 font-medium">
@@ -1247,7 +1590,11 @@ function CallLogPageInner() {
                           {formatCallerPhone(call.caller_phone_e164)}
                         </td>
                         <td className="p-4">
-                          <LineBadge line={call.line} />
+                          <LineBadge
+                            line={call.line}
+                            agentMode={call.agent_mode}
+                            showMode={mixedModes}
+                          />
                         </td>
                         <td className="p-4">
                           <CopyableCallId callId={call.provider_call_id} />
@@ -1280,6 +1627,7 @@ function CallLogPageInner() {
                               {call.transferred && (
                                 <TransferBadge department={call.transfer_department_name} />
                               )}
+                              {call.analytics?.knowledge_gap && <KnowledgeGapBadge />}
                               <CancellationBadges
                                 outcome={call.cancellation_outcome}
                                 status={call.cancellation_status}
@@ -1289,7 +1637,9 @@ function CallLogPageInner() {
                           )}
                         </td>
                         <td className="p-4">
-                          {call.analytics?.not_booked_reason_category ? (
+                          {call.analytics?.call_reason ? (
+                            <CallReasonsCell reasons={callReasonsOf(call)} />
+                          ) : call.analytics?.not_booked_reason_category ? (
                             <span className="rounded bg-muted px-2 py-1 text-xs text-muted-foreground">
                               {call.analytics.not_booked_reason_category}
                             </span>
@@ -1348,6 +1698,7 @@ function CallLogPageInner() {
                                   <SentLinksPanel links={transcript.sentLinks} />
                                 </>
                               )}
+                              <CallReasonPanel call={call} />
                               <h4 className="text-sm font-semibold text-foreground mb-4">
                                 Call Transcript
                               </h4>

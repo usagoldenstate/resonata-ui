@@ -332,6 +332,12 @@ export type CallAnalyticsSummary = {
   not_booked_reason_category: string | null
   not_booked_reason_subcategory: string | null
   not_booked_reason_version: string | null
+  // Informational calls only; null on every other call. The reasons are names
+  // from the backend's closed list (fetchCallReasons).
+  call_reason: string | null
+  call_reason_secondary: string[] | null
+  questions_answered: boolean | null
+  knowledge_gap: boolean | null
 }
 
 export type CallListItem = {
@@ -343,6 +349,10 @@ export type CallListItem = {
   // department's no-answer forward, answered by the sales intake assistant
   // (no booking; a SalesInquiry is recorded instead). Mirrors CallRecord.line.
   line: CallLine
+  // Which agent the guest line ran for this call, stamped when it started.
+  // null on sales calls and on calls from before the stamp existed (those ran
+  // the bookings agent).
+  agent_mode: AgentMode | null
   summary: string | null
   duration_seconds: number | null
   // Plaintext caller ID (E.164); null for blocked/withheld callers or erased rows.
@@ -392,8 +402,19 @@ export type CallOutcomeFilter =
   | "not_booked"
   | "not_bookable"
   | "pending"
+  // Informational calls only: a question was answered by the agent; handed to
+  // staff without one; neither; or the caller asked for nothing.
+  | "answered"
+  | "transfer_only"
+  | "unanswered"
+  | "no_request"
 
 export type CallLine = "reservations" | "sales"
+export type AgentMode = "bookings" | "informational"
+
+// One entry of the closed list informational calls are classified into.
+export type CallReason = { name: string; group: string; covers: string }
+export type CallReasonsResponse = { version: string; reasons: CallReason[] }
 
 // A call's cancellation activity, derived at end of call from the cancellation
 // tools' results. Mirrors the backend's CancellationOutcome/CancellationStatus
@@ -559,6 +580,14 @@ export type CallStats = {
   not_booked: number
   not_bookable: number
   pending: number
+  // Informational calls and their own outcome buckets (all 0 for a hotel
+  // whose guest line takes bookings).
+  informational_calls: number
+  answered: number
+  transfer_only: number
+  unanswered: number
+  no_request: number
+  knowledge_gaps: number
   transferred: number
   // Orthogonal cancellation counts; needs_verification overlaps both groups.
   cancelled: number
@@ -1795,6 +1824,11 @@ export function fetchCalls(
     // summary, case-insensitive substring; under 3 characters matches ids only).
     q?: string
     line?: CallLine
+    // Guest-line calls by the agent that answered them.
+    agent_mode?: AgentMode
+    // Informational calls where this was one of the reasons.
+    call_reason?: string
+    knowledge_gap?: boolean
     // Narrows within whatever outcome filter is set (a transferred call keeps
     // its own outcome bucket); omit for both.
     transferred?: boolean
@@ -1934,6 +1968,10 @@ export function fetchCallMetricsMonthly(
 
 // Static vocabulary — not hotel-scoped, so the call log can ask for it in the
 // portfolio view too.
+export function fetchCallReasons(opts: Pick<Options, "signal"> = {}) {
+  return api<CallReasonsResponse>("/api/v1/reporting/call-reasons", opts)
+}
+
 export function fetchNotBookedTaxonomy(opts: Pick<Options, "signal"> = {}) {
   return api<NotBookedTaxonomyResponse>("/api/v1/reporting/not-booked/taxonomy", opts)
 }
