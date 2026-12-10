@@ -550,7 +550,8 @@ function SynxisEditor({
           <AlertTitle>How the link is built</AlertTitle>
           <AlertDescription>
             Dates, room count, and per-room adults/children come from the call. The{" "}
-            <code>room=</code> / <code>rate=</code> params carry Synxis&apos;s own codes —
+            <code>room=</code> / <code>rate=</code>{" "}
+            params carry Synxis&apos;s own codes —
             mapped from the PMS ids below, or passed through from the PMS codes when no
             mapping is set. PMS and Synxis codes often disagree (Heathman: PMS{" "}
             <code>SK</code> vs Synxis <code>KBN</code>), so verify with a preview link

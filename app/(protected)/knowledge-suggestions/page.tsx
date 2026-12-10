@@ -281,7 +281,8 @@ function SuggestionCard({
         {confirming ? (
           <p className="mt-4 text-sm text-card-foreground">
             Your knowledge base doesn&apos;t mention this, so your agent told{" "}
-            {calls === 1 ? "the caller" : "these callers"} you don&apos;t have it. Is that right?
+            {calls === 1 ? "the caller" : "these callers"}{" "}
+            you don&apos;t have it. Is that right?
           </p>
         ) : null}
 
