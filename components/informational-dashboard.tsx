@@ -52,6 +52,7 @@ export function InformationalDashboard() {
       : null,
     ([, hotel_id, start_date, end_date]) =>
       fetchInformationalSummary({ hotel_id, start_date, end_date }),
+    { keepPreviousData: false },
   )
 
   const [refreshing, setRefreshing] = useState(false)
