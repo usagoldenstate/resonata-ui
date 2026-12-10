@@ -24,6 +24,7 @@ import { Sidebar } from "@/components/sidebar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { OptionSelect } from "@/components/ui/option-select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   ApiError,
@@ -49,6 +50,22 @@ const STATUS_TABS: { value: SuggestionTab; label: string }[] = [
   { value: "confirmed_absent", label: "Not offered" },
   { value: "dismissed", label: "Dismissed" },
 ]
+
+type SuggestionSort = "most_asked" | "most_recent"
+
+const SORT_OPTIONS: { value: SuggestionSort; label: string }[] = [
+  { value: "most_asked", label: "Most asked" },
+  { value: "most_recent", label: "Most recent" },
+]
+
+// Each sort breaks its ties with the other one.
+function compareSuggestions(sort: SuggestionSort) {
+  return (a: KbSuggestion, b: KbSuggestion) => {
+    const byCount = b.occurrence_count - a.occurrence_count
+    const byDate = Date.parse(b.last_asked_at) - Date.parse(a.last_asked_at)
+    return sort === "most_asked" ? byCount || byDate : byDate || byCount
+  }
+}
 
 const EMPTY_MESSAGES: Record<SuggestionTab, string> = {
   open:
@@ -96,6 +113,7 @@ function KnowledgeSuggestionsPageInner() {
     () => STATUS_TABS.find((t) => t.value === searchParams.get("tab"))?.value ?? "open",
   )
   const status = statusOfTab(tab)
+  const [sort, setSort] = useState<SuggestionSort>("most_asked")
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   // The suggestion whose status change is in flight (disables its buttons).
   const [pendingId, setPendingId] = useState<string | null>(null)
@@ -148,9 +166,11 @@ function KnowledgeSuggestionsPageInner() {
   const hotelName = hotels.find((h) => h.hotel_id === hotelId)?.display_name ?? null
   const counts = data?.counts
   // The two open tabs share one list, split by kind.
-  const items = (data?.items ?? []).filter(
-    (s) => status !== "open" || (tab === "confirm" ? s.kind === "confirm" : s.kind !== "confirm"),
-  )
+  const items = (data?.items ?? [])
+    .filter(
+      (s) => status !== "open" || (tab === "confirm" ? s.kind === "confirm" : s.kind !== "confirm"),
+    )
+    .sort(compareSuggestions(sort))
 
   // A link may name one suggestion (`?suggestion=<id>`): once its card is on
   // the page, scroll it to the top and highlight it, a single time.
@@ -198,24 +218,35 @@ function KnowledgeSuggestionsPageInner() {
 
         {hotelId ? (
           <>
-            <Tabs
-              value={tab}
-              onValueChange={(value) => setTab(value as SuggestionTab)}
-              className="mb-6"
-            >
-              <TabsList>
-                {STATUS_TABS.map((tab) => (
-                  <TabsTrigger key={tab.value} value={tab.value} className="px-4">
-                    {tab.label}
-                    {counts ? (
-                      <span className="ml-1 text-xs text-muted-foreground">
-                        {counts[tab.value].toLocaleString()}
-                      </span>
-                    ) : null}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+              <Tabs
+                value={tab}
+                onValueChange={(value) => setTab(value as SuggestionTab)}
+              >
+                <TabsList>
+                  {STATUS_TABS.map((tab) => (
+                    <TabsTrigger key={tab.value} value={tab.value} className="px-4">
+                      {tab.label}
+                      {counts ? (
+                        <span className="ml-1 text-xs text-muted-foreground">
+                          {counts[tab.value].toLocaleString()}
+                        </span>
+                      ) : null}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-muted-foreground">Sort by</span>
+                <OptionSelect
+                  aria-label="Sort suggestions"
+                  value={sort}
+                  onValueChange={(value) => setSort(value as SuggestionSort)}
+                  options={SORT_OPTIONS}
+                  className="w-40"
+                />
+              </div>
+            </div>
 
             {error ? <Notice tone="error" message={describeError(error)} /> : null}
             {isLoading && !data ? (
