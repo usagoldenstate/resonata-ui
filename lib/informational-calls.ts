@@ -41,7 +41,7 @@ export const INFORMATIONAL_OUTCOMES: {
   {
     value: "no_request",
     label: "No request",
-    hint: "Hang-ups, silence, wrong numbers and spam",
+    hint: "Hang-ups, wrong numbers, sales pitches and other non-guests",
   },
   {
     value: "not_analyzed",
