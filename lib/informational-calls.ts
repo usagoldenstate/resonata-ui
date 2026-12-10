@@ -20,7 +20,7 @@ export const INFORMATIONAL_OUTCOMES: {
 }[] = [
   {
     value: "answered",
-    label: "Answered",
+    label: "Fully answered",
     hint: "The agent answered everything, with no transfer",
   },
   {

@@ -273,27 +273,12 @@ function KnowledgeGapBadge() {
   )
 }
 
-// The extra tags of an informational call's row (transferred, knowledge gap),
-// as small icons on the same line as the outcome so every row is one line
-// high. Hovering names them; clicking spells them out in place (and does not
-// open the call), clicking again folds them back.
-function CompactCallTags({
-  transferred,
-  department,
-  knowledgeGap,
-}: {
-  transferred: boolean
-  department: string | null
-  knowledgeGap: boolean
-}) {
+// An informational call's knowledge gap, as a small icon on the same line as
+// the outcome so every row is one line high. Hovering names it; clicking spells
+// it out in place (and does not open the call), clicking again folds it back.
+// A transfer needs no tag here: "Sent to staff" and the Department column say it.
+function CompactKnowledgeGap() {
   const [open, setOpen] = useState(false)
-  if (!transferred && !knowledgeGap) return null
-  const transferLabel = department ? `Transferred to ${department}` : "Transferred"
-  const labels = [transferred ? transferLabel : null, knowledgeGap ? "Knowledge gap" : null]
-    .filter(Boolean)
-    .join(" · ")
-  const iconClass =
-    "inline-flex h-6 w-6 items-center justify-center rounded-full border border-dashed"
   return (
     <button
       type="button"
@@ -301,29 +286,17 @@ function CompactCallTags({
         event.stopPropagation()
         setOpen((value) => !value)
       }}
-      title={open ? "Show less" : labels}
-      aria-label={open ? "Show tags as icons" : `${labels}. Show in full`}
+      title={open ? "Show less" : "Knowledge gap"}
+      aria-label={open ? "Show tag as an icon" : "Knowledge gap. Show in full"}
       aria-expanded={open}
-      className={`inline-flex items-center gap-1.5 ${open ? "flex-wrap" : "shrink-0"}`}
+      className="inline-flex shrink-0 items-center"
     >
       {open ? (
-        <>
-          {transferred && <TransferBadge department={department} />}
-          {knowledgeGap && <KnowledgeGapBadge />}
-        </>
+        <KnowledgeGapBadge />
       ) : (
-        <>
-          {transferred && (
-            <span className={`${iconClass} border-warning/50 text-warning`}>
-              <PhoneForwarded className="h-3 w-3" aria-hidden="true" />
-            </span>
-          )}
-          {knowledgeGap && (
-            <span className={`${iconClass} border-destructive/40 text-destructive`}>
-              <MessageCircleQuestion className="h-3 w-3" aria-hidden="true" />
-            </span>
-          )}
-        </>
+        <span className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-destructive/40 text-destructive">
+          <MessageCircleQuestion className="h-3 w-3" aria-hidden="true" />
+        </span>
       )}
     </button>
   )
@@ -666,7 +639,10 @@ function CancellationPanel({ cancellation }: { cancellation: CancellationState }
   )
 }
 
-// Call ID cell — clicking copies the provider call id to the clipboard.
+// Characters of a call id shown in the table; the full id is copied.
+const CALL_ID_PREVIEW = 8
+
+// Call ID cell — clicking copies the full provider call id to the clipboard.
 // stopPropagation keeps the click from toggling the row's transcript panel.
 function CopyableCallId({ callId }: { callId: string }) {
   const [copied, setCopied] = useState(false)
@@ -688,9 +664,12 @@ function CopyableCallId({ callId }: { callId: string }) {
       type="button"
       onClick={handleCopy}
       title={`Copy ${callId}`}
-      className="group flex items-center gap-1.5 font-mono text-xs text-muted-foreground hover:text-foreground transition-colors max-w-[12rem]"
+      aria-label={`Copy call ID ${callId}`}
+      className="group flex items-center gap-1.5 whitespace-nowrap font-mono text-xs text-muted-foreground hover:text-foreground transition-colors"
     >
-      <span className="truncate">{callId}</span>
+      <span>
+        {callId.length > CALL_ID_PREVIEW ? `${callId.slice(0, CALL_ID_PREVIEW)}…` : callId}
+      </span>
       {copied ? (
         <Check className="w-3.5 h-3.5 shrink-0 text-primary" />
       ) : (
@@ -704,6 +683,19 @@ function CopyableCallId({ callId }: { callId: string }) {
 // browser renders them in the viewer's local time instead of misreading them.
 function parseUtc(value: string): Date {
   return new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(value) ? value : `${value}Z`)
+}
+
+// "Dec 9, 4:30 PM" in the hotel's time; the year only when it isn't this one.
+function formatCallStart(startedAt: Date, timeZone: string | undefined): string {
+  const year = (date: Date) => date.toLocaleDateString("en-US", { year: "numeric", timeZone })
+  return startedAt.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: year(startedAt) === year(new Date()) ? undefined : "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone,
+  })
 }
 
 function formatDuration(seconds: number | null): string {
@@ -1672,11 +1664,10 @@ function CallLogPageInner() {
             <table className="w-full">
               <thead className="bg-muted/50 [&_th]:whitespace-nowrap">
                 <tr className="text-left text-xs text-muted-foreground uppercase tracking-wide border-b border-border">
-                  <th className="p-4 font-medium">Call Date</th>
-                  <th className="p-4 font-medium">Time</th>
+                  <th className="p-4 font-medium">Date</th>
                   {portfolio && <th className="p-4 font-medium">Hotel</th>}
                   <th className="p-4 font-medium">Caller</th>
-                  <th className="p-4 font-medium">Line</th>
+                  {bothLines && <th className="p-4 font-medium">Line</th>}
                   <th className="p-4 font-medium">Call ID</th>
                   <th className="p-4 font-medium">Duration</th>
                   <th className="p-4 font-medium">Outcome</th>
@@ -1708,20 +1699,11 @@ function CallLogPageInner() {
                             ) : (
                               <ChevronDown className="w-4 h-4 text-muted-foreground" />
                             )}
-                            {startedAt.toLocaleDateString(undefined, {
-                              month: "short",
-                              day: "numeric",
-                              year: "numeric",
-                              timeZone: (call.hotel_id && hotelZones.get(call.hotel_id)) || undefined,
-                            })}
+                            {formatCallStart(
+                              startedAt,
+                              (call.hotel_id && hotelZones.get(call.hotel_id)) || undefined,
+                            )}
                           </div>
-                        </td>
-                        <td className="p-4 whitespace-nowrap text-muted-foreground">
-                          {startedAt.toLocaleTimeString(undefined, {
-                            hour: "numeric",
-                            minute: "2-digit",
-                            timeZone: (call.hotel_id && hotelZones.get(call.hotel_id)) || undefined,
-                          })}
                         </td>
                         {portfolio && (
                           <td className="p-4 whitespace-nowrap">
@@ -1733,13 +1715,15 @@ function CallLogPageInner() {
                         <td className="p-4 text-card-foreground tabular-nums whitespace-nowrap">
                           {formatCallerPhone(call.caller_phone_e164)}
                         </td>
-                        <td className="p-4">
-                          <LineBadge
-                            line={call.line}
-                            agentMode={call.agent_mode}
-                            showMode={mixedModes}
-                          />
-                        </td>
+                        {bothLines && (
+                          <td className="p-4">
+                            <LineBadge
+                              line={call.line}
+                              agentMode={call.agent_mode}
+                              showMode={mixedModes}
+                            />
+                          </td>
+                        )}
                         <td className="p-4">
                           <CopyableCallId callId={call.provider_call_id} />
                         </td>
@@ -1770,11 +1754,7 @@ function CallLogPageInner() {
                               <span className="shrink-0">
                                 <OutcomeBadge outcome={call.outcome} />
                               </span>
-                              <CompactCallTags
-                                transferred={call.transferred}
-                                department={call.transfer_department_name}
-                                knowledgeGap={Boolean(call.analytics?.knowledge_gap)}
-                              />
+                              {call.analytics?.knowledge_gap && <CompactKnowledgeGap />}
                             </div>
                           ) : (
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -1841,7 +1821,7 @@ function CallLogPageInner() {
                       </tr>
                       {expandedRow === call.id && (
                         <tr key={`${call.id}-transcript`} className="bg-muted/20">
-                          <td colSpan={(isPlatformAdmin ? 11 : 10) + (portfolio ? 1 : 0)} className="p-0">
+                          <td colSpan={(isPlatformAdmin ? 9 : 8) + (portfolio ? 1 : 0) + (bothLines ? 1 : 0)} className="p-0">
                             <div className="p-6 border-b border-border">
                               {transcript?.hasRecording && (
                                 <div className="mb-6">
