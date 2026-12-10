@@ -281,39 +281,58 @@ function KnowledgeGapBadge() {
   )
 }
 
-// The knowledge-gap tag in a table row: folded behind a "+1" so the outcome
-// cell keeps its width, and shown in full only when clicked (which does not
-// open the call).
-function KnowledgeGapToggle() {
+// The extra tags of an informational call's row (transferred, knowledge gap),
+// as small icons on the same line as the outcome so every row is one line
+// high. Hovering names them; clicking spells them out in place (and does not
+// open the call), clicking again folds them back.
+function CompactCallTags({
+  transferred,
+  department,
+  knowledgeGap,
+}: {
+  transferred: boolean
+  department: string | null
+  knowledgeGap: boolean
+}) {
   const [open, setOpen] = useState(false)
-  if (open) {
-    return (
-      <button
-        type="button"
-        onClick={(event) => {
-          event.stopPropagation()
-          setOpen(false)
-        }}
-        aria-label="Hide the knowledge gap tag"
-        className="inline-flex"
-      >
-        <KnowledgeGapBadge />
-      </button>
-    )
-  }
+  if (!transferred && !knowledgeGap) return null
+  const transferLabel = department ? `Transferred to ${department}` : "Transferred"
+  const labels = [transferred ? transferLabel : null, knowledgeGap ? "Knowledge gap" : null]
+    .filter(Boolean)
+    .join(" · ")
+  const iconClass =
+    "inline-flex h-6 w-6 items-center justify-center rounded-full border border-dashed"
   return (
     <button
       type="button"
       onClick={(event) => {
-        // The row's click opens the whole call; this shows only the tag.
         event.stopPropagation()
-        setOpen(true)
+        setOpen((value) => !value)
       }}
-      title="Knowledge gap"
-      aria-label="Show 1 more tag: knowledge gap"
-      className="shrink-0 rounded border border-border bg-card px-1.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+      title={open ? "Show less" : labels}
+      aria-label={open ? "Show tags as icons" : `${labels}. Show in full`}
+      aria-expanded={open}
+      className={`inline-flex items-center gap-1.5 ${open ? "flex-wrap" : "shrink-0"}`}
     >
-      +1
+      {open ? (
+        <>
+          {transferred && <TransferBadge department={department} />}
+          {knowledgeGap && <KnowledgeGapBadge />}
+        </>
+      ) : (
+        <>
+          {transferred && (
+            <span className={`${iconClass} border-warning/50 text-warning`}>
+              <PhoneForwarded className="h-3 w-3" aria-hidden="true" />
+            </span>
+          )}
+          {knowledgeGap && (
+            <span className={`${iconClass} border-destructive/40 text-destructive`}>
+              <MessageCircleQuestion className="h-3 w-3" aria-hidden="true" />
+            </span>
+          )}
+        </>
+      )}
     </button>
   )
 }
@@ -1658,13 +1677,23 @@ function CallLogPageInner() {
                             ) : (
                               <span className="text-muted-foreground">—</span>
                             )
+                          ) : call.agent_mode === "informational" ? (
+                            <div className="flex items-center gap-1.5">
+                              <span className="shrink-0">
+                                <OutcomeBadge outcome={outcome} />
+                              </span>
+                              <CompactCallTags
+                                transferred={call.transferred}
+                                department={call.transfer_department_name}
+                                knowledgeGap={Boolean(call.analytics?.knowledge_gap)}
+                              />
+                            </div>
                           ) : (
                             <div className="flex flex-wrap items-center gap-1.5">
                               <OutcomeBadge outcome={outcome} />
                               {call.transferred && (
                                 <TransferBadge department={call.transfer_department_name} />
                               )}
-                              {call.analytics?.knowledge_gap && <KnowledgeGapToggle />}
                               <CancellationBadges
                                 outcome={call.cancellation_outcome}
                                 status={call.cancellation_status}
