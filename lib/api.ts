@@ -2024,9 +2024,17 @@ export function fetchFaqOccurrences(
 // into suggested knowledge base additions after each reservations-line call
 // (backend api/kb_suggestions.py). Hotel-scoped: every call sends hotel_id.
 
-export type KbSuggestionStatus = "open" | "resolved" | "dismissed"
+// "confirmed_absent": the hotel confirmed it does not offer the thing asked
+// about. The agent is told, and the question is never raised again.
+export type KbSuggestionStatus = "open" | "resolved" | "dismissed" | "confirmed_absent"
+// "gap": the agent could not answer. "confirm": the agent told the caller the
+// hotel does not have it while the knowledge base says nothing either way, so
+// the hotel is asked to confirm.
+export type KbSuggestionKind = "gap" | "confirm"
 
-export type KbSuggestionCounts = Record<KbSuggestionStatus, number>
+// `open` counts open gaps only (the sidebar badge); open "please confirm"
+// items are counted apart in `confirm`.
+export type KbSuggestionCounts = Record<KbSuggestionStatus, number> & { confirm: number }
 
 export type KbSuggestion = {
   id: string
@@ -2036,6 +2044,7 @@ export type KbSuggestion = {
   suggested_section: string | null // KB editor section id
   suggested_section_title: string | null
   status: KbSuggestionStatus
+  kind: KbSuggestionKind
   occurrence_count: number // calls on which a guest asked this
   // Calls transferred to staff BECAUSE of this question.
   transferred_count: number

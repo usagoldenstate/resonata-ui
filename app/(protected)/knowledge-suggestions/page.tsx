@@ -35,16 +35,27 @@ import {
 import { useHotel } from "@/lib/hotel-context"
 import { kbSuggestionCountsKey, knowledgeBaseHref } from "@/lib/kb-suggestions"
 
-const STATUS_TABS: { value: KbSuggestionStatus; label: string }[] = [
+// "confirm" is not a status of its own: it is the open suggestions of kind
+// "confirm" — things the agent told callers the hotel does not have, while the
+// knowledge base says nothing either way. They share the open list's request
+// and are split from the open gaps here.
+type SuggestionTab = KbSuggestionStatus | "confirm"
+
+const STATUS_TABS: { value: SuggestionTab; label: string }[] = [
   { value: "open", label: "Open" },
+  { value: "confirm", label: "Please confirm" },
   { value: "resolved", label: "Resolved" },
+  { value: "confirmed_absent", label: "Not offered" },
   { value: "dismissed", label: "Dismissed" },
 ]
 
-const EMPTY_MESSAGES: Record<KbSuggestionStatus, string> = {
+const EMPTY_MESSAGES: Record<SuggestionTab, string> = {
   open:
     "No suggestions right now. As calls come in, questions your agent couldn't answer show up here, with what to add to your knowledge base so it can answer them next time.",
+  confirm:
+    "Nothing to confirm. When a caller asks about something your knowledge base doesn't mention and your agent says you don't have it, it shows up here so you can tell us whether that's right.",
   resolved: "Nothing has been marked as done yet.",
+  confirmed_absent: "Nothing confirmed as not offered yet.",
   dismissed: "No dismissed suggestions.",
 }
 
@@ -52,6 +63,11 @@ const ACTION_TOASTS: Record<KbSuggestionStatus, string> = {
   open: "Suggestion reopened",
   resolved: "Marked as done",
   dismissed: "Suggestion dismissed",
+  confirmed_absent: "Confirmed as not offered",
+}
+
+function statusOfTab(tab: SuggestionTab): KbSuggestionStatus {
+  return tab === "confirm" ? "open" : tab
 }
 
 const OCCURRENCES_PER_PAGE = 10
@@ -63,14 +79,15 @@ function listKey(hotelId: string, status: KbSuggestionStatus) {
 export default function KnowledgeSuggestionsPage() {
   const { hotelId, hotels, loading: hotelLoading, error: hotelError, accessState } = useHotel()
   const { mutate: globalMutate } = useSWRConfig()
-  const [status, setStatus] = useState<KbSuggestionStatus>("open")
+  const [tab, setTab] = useState<SuggestionTab>("open")
+  const status = statusOfTab(tab)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   // The suggestion whose status change is in flight (disables its buttons).
   const [pendingId, setPendingId] = useState<string | null>(null)
 
   useEffect(() => {
     setExpanded(new Set())
-  }, [hotelId, status])
+  }, [hotelId, tab])
 
   const { data, isLoading, error, mutate } = useSWR(
     hotelId ? listKey(hotelId, status) : null,
@@ -115,7 +132,10 @@ export default function KnowledgeSuggestionsPage() {
 
   const hotelName = hotels.find((h) => h.hotel_id === hotelId)?.display_name ?? null
   const counts = data?.counts
-  const items = data?.items ?? []
+  // The two open tabs share one list, split by kind.
+  const items = (data?.items ?? []).filter(
+    (s) => status !== "open" || (tab === "confirm" ? s.kind === "confirm" : s.kind !== "confirm"),
+  )
 
   return (
     <div className="flex min-h-screen bg-background">
@@ -151,8 +171,8 @@ export default function KnowledgeSuggestionsPage() {
         {hotelId ? (
           <>
             <Tabs
-              value={status}
-              onValueChange={(value) => setStatus(value as KbSuggestionStatus)}
+              value={tab}
+              onValueChange={(value) => setTab(value as SuggestionTab)}
               className="mb-6"
             >
               <TabsList>
@@ -183,7 +203,7 @@ export default function KnowledgeSuggestionsPage() {
                   <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-primary/10">
                     <Lightbulb className="h-5 w-5 text-primary" />
                   </div>
-                  <p className="text-sm text-muted-foreground">{EMPTY_MESSAGES[status]}</p>
+                  <p className="text-sm text-muted-foreground">{EMPTY_MESSAGES[tab]}</p>
                 </CardContent>
               </Card>
             ) : null}
@@ -232,6 +252,8 @@ function SuggestionCard({
 }) {
   const calls = suggestion.occurrence_count
   const transferred = suggestion.transferred_count
+  // Open "please confirm" item: the agent said the hotel doesn't have this.
+  const confirming = suggestion.kind === "confirm" && suggestion.status === "open"
   return (
     <Card className="border-border">
       <CardContent className="p-5">
@@ -256,7 +278,14 @@ function SuggestionCard({
           </div>
         ) : null}
 
-        <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-[9rem_1fr]">
+        {confirming ? (
+          <p className="mt-4 text-sm text-card-foreground">
+            Your knowledge base doesn&apos;t mention this, so your agent told{" "}
+            {calls === 1 ? "the caller" : "these callers"} you don&apos;t have it. Is that right?
+          </p>
+        ) : null}
+
+        <dl className={`mt-4 grid gap-3 text-sm sm:grid-cols-[9rem_1fr] ${confirming ? "hidden" : ""}`}>
           <dt className="text-muted-foreground">What&apos;s missing</dt>
           <dd className="text-card-foreground">{suggestion.missing_info}</dd>
           <dt className="text-muted-foreground">What to add</dt>
@@ -269,14 +298,40 @@ function SuggestionCard({
 
         {suggestion.status !== "open" && suggestion.resolved_at ? (
           <p className="mt-3 text-xs text-muted-foreground">
-            {suggestion.status === "resolved" ? "Marked as done" : "Dismissed"}
+            {suggestion.status === "resolved"
+              ? "Marked as done"
+              : suggestion.status === "confirmed_absent"
+                ? "Confirmed as not offered"
+                : "Dismissed"}
             {suggestion.resolved_by_email ? ` by ${suggestion.resolved_by_email}` : ""} on{" "}
             {formatDate(suggestion.resolved_at)}
           </p>
         ) : null}
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          {suggestion.status === "open" ? (
+          {confirming ? (
+            <>
+              <Button size="sm" disabled={busy} onClick={() => onChangeStatus("confirmed_absent")}>
+                <Check />
+                Correct, we don&apos;t have it
+              </Button>
+              <Button asChild size="sm" variant="outline">
+                <Link href={knowledgeBaseHref(suggestion.suggested_section)}>
+                  <BookOpenCheck />
+                  We do have it
+                </Link>
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => onChangeStatus("dismissed")}
+              >
+                <X />
+                Dismiss
+              </Button>
+            </>
+          ) : suggestion.status === "open" ? (
             <>
               <Button asChild size="sm">
                 <Link href={knowledgeBaseHref(suggestion.suggested_section)}>
