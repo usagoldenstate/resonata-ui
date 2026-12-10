@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import Link from "next/link"
+import { AgentVoiceCard, type AgentVoiceOption } from "@/components/agent-voice-card"
 import { Badge } from "@/components/ui/badge"
 import {
   SalesDepartmentsEditor,
@@ -140,6 +141,10 @@ type HotelDetail = {
   timezone: string
   pms_provider: string
   agent_name: string | null
+  // The voice callers hear and the ones to choose from. No options = the
+  // choice has no effect right now, so the card is hidden.
+  voice_id?: string
+  voice_options?: AgentVoiceOption[]
   first_message: string | null
   // What the reservations line says while first_message is empty, rendered
   // for this hotel — shown as the placeholder.
@@ -437,6 +442,8 @@ export function AgentConfigTab({
   const [departments, setDepartments] = useState<Department[]>([])
   const [preferredRateCode, setPreferredRateCode] = useState("")
   const [agentName, setAgentName] = useState("")
+  const [voiceId, setVoiceId] = useState("")
+  const [voiceOptions, setVoiceOptions] = useState<AgentVoiceOption[]>([])
   const [firstMessage, setFirstMessage] = useState("")
   const [firstMessageDefault, setFirstMessageDefault] = useState("")
   const [saving, setSaving] = useState(false)
@@ -458,6 +465,7 @@ export function AgentConfigTab({
       JSON.stringify({
         departments: departments.map(snapshotDepartment),
         agentName,
+        voiceId,
         firstMessage,
         preferredRateCode,
         salesFirstMessage,
@@ -467,6 +475,7 @@ export function AgentConfigTab({
     [
       departments,
       agentName,
+      voiceId,
       firstMessage,
       preferredRateCode,
       salesFirstMessage,
@@ -493,6 +502,7 @@ export function AgentConfigTab({
   // actually persisted on the server.
   const applyHotelDetail = useCallback((hotel: HotelDetail) => {
     const loadedAgentName = hotel.agent_name ?? ""
+    const loadedVoiceId = hotel.voice_id ?? ""
     const loadedFirstMessage = hotel.first_message ?? ""
     const loadedPreferredRateCode = String(hotel.preferred_rate_code ?? "")
     const loadedEmailRouting = departmentDrafts(hotel.sales_departments)
@@ -510,6 +520,8 @@ export function AgentConfigTab({
     if (loadedDepartments.length === 0)
       loadedDepartments.push(blankDepartment())
     setAgentName(loadedAgentName)
+    setVoiceId(loadedVoiceId)
+    setVoiceOptions(hotel.voice_options ?? [])
     setFirstMessage(loadedFirstMessage)
     setPreferredRateCode(loadedPreferredRateCode)
     setSalesFirstMessage(loadedSalesFirstMessage)
@@ -525,6 +537,7 @@ export function AgentConfigTab({
       JSON.stringify({
         departments: loadedDepartments.map(snapshotDepartment),
         agentName: loadedAgentName,
+        voiceId: loadedVoiceId,
         firstMessage: loadedFirstMessage,
         preferredRateCode: loadedPreferredRateCode,
         salesFirstMessage: loadedSalesFirstMessage,
@@ -648,6 +661,7 @@ export function AgentConfigTab({
     // empty form over the hotel's real settings.
     if (savedJson === null || lines === null || saving) return
     const baseline = JSON.parse(savedJson) as {
+      voiceId: string
       salesAfterHours: SalesAfterHours
       departments: unknown
       emailRouting: unknown
@@ -758,6 +772,8 @@ export function AgentConfigTab({
       const hotelBody: Record<string, unknown> = {
         agent_name: agentName || null,
       }
+      // Only when changed: a hotel that never chose stays on the default.
+      if (voiceId !== baseline.voiceId) hotelBody.voice_id = voiceId
       if (lines?.reservations) {
         hotelBody.first_message = firstMessage || null
         hotelBody.preferred_rate_code = preferredRateCode || null
@@ -1211,6 +1227,14 @@ export function AgentConfigTab({
               />
             </CardContent>
           </Card>
+
+          {voiceOptions.length > 0 && (
+            <AgentVoiceCard
+              voiceId={voiceId}
+              options={voiceOptions}
+              onChange={setVoiceId}
+            />
+          )}
 
           {/* Transfer phone destinations */}
           <Card>
