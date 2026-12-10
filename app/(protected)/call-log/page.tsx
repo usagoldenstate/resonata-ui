@@ -79,7 +79,14 @@ import {
   fetchNotBookedTaxonomy,
 } from "@/lib/api"
 import { useCurrentUser } from "@/lib/current-user-context"
-import { dateRangeError, formatShortDate, rangeForTimespan } from "@/lib/date-range"
+import {
+  ALL_TIME,
+  CALL_LOG_DEFAULT_TIMESPAN,
+  dateRangeError,
+  formatShortDate,
+  initialCallLogTimespan,
+  rangeForTimespan,
+} from "@/lib/date-range"
 import { useHotel } from "@/lib/hotel-context"
 import {
   INFORMATIONAL_OUTCOMES,
@@ -90,10 +97,6 @@ import {
 } from "@/lib/informational-calls"
 
 const PAGE_SIZE = 50
-
-// "All time" is the default: the call log lists every call unless a window is
-// chosen, unlike the reporting pages' rolling 30-day default. The picker
-// itself shows the app-wide DATE_RANGE_PRESETS.
 
 // The outcome dropdown filters on three dimensions. The first six entries are
 // the server-derived outcome buckets; the next two filter on transfer and the
@@ -1045,13 +1048,18 @@ function CallLogPageInner() {
   const [notBookedSubcategoryFilter, setNotBookedSubcategoryFilter] = useState(
     () => searchParams.get("not_booked_subcategory") ?? "all",
   )
-  const [dateFrom, setDateFrom] = useState(() => searchParams.get("date_from") ?? "")
-  const [dateTo, setDateTo] = useState(() => searchParams.get("date_to") ?? "")
-  // Drill-through URLs carry explicit dates, so they land in custom mode;
-  // otherwise the log starts unfiltered ("All time").
+  const [customFrom, setCustomFrom] = useState(() => searchParams.get("date_from") ?? "")
+  const [customTo, setCustomTo] = useState(() => searchParams.get("date_to") ?? "")
   const [dateTimespan, setDateTimespan] = useState(() =>
-    searchParams.get("date_from") || searchParams.get("date_to") ? "custom" : "all",
+    initialCallLogTimespan(new URLSearchParams(searchParams.toString())),
   )
+  // Presets resolve here, not when picked: the default one is set before the
+  // hotel, and so its timezone, has loaded. "All time" resolves to empty
+  // dates, which the requests omit.
+  const { start: dateFrom, end: dateTo } =
+    dateTimespan === "custom"
+      ? { start: customFrom, end: customTo }
+      : rangeForTimespan(dateTimespan, hotelTimezone)
   // One box: a call id fragment or words said on the call. Deep links from
   // other pages pass a call id as `q`.
   const [search, setSearch] = useState(() => searchParams.get("q") ?? "")
@@ -1090,12 +1098,10 @@ function CallLogPageInner() {
   const highlightTerm = textSearchTerm(debouncedSearch)
 
   const selectDateTimespan = (value: string) => {
-    // Presets resolve to concrete dates ("All time" to empty ones, which the
-    // request omits); custom keeps whatever the inputs hold.
-    if (value !== "custom") {
-      const range = rangeForTimespan(value, hotelTimezone)
-      setDateFrom(range.start)
-      setDateTo(range.end)
+    // Custom starts from the dates in view.
+    if (value === "custom") {
+      setCustomFrom(dateFrom)
+      setCustomTo(dateTo)
     }
     setDateTimespan(value)
   }
@@ -1318,8 +1324,7 @@ function CallLogPageInner() {
     appliedCallReasonFilter !== "all" ||
     departmentFilter !== "all" ||
     appliedDrilldownLabel !== null ||
-    dateFrom !== "" ||
-    dateTo !== "" ||
+    dateTimespan !== CALL_LOG_DEFAULT_TIMESPAN ||
     search.trim() !== "" ||
     (bothLines && lineFilter !== "all")
   // Assessed bookings-agent calls only, so informational calls on a mixed
@@ -1619,8 +1624,8 @@ function CallLogPageInner() {
             rangeError={dateFilterError}
             label={dateFilterLabel}
             onSelectTimespan={selectDateTimespan}
-            onCustomStart={setDateFrom}
-            onCustomEnd={setDateTo}
+            onCustomStart={setCustomFrom}
+            onCustomEnd={setCustomTo}
           />
 
           {appliedDrilldownLabel && (
@@ -1646,9 +1651,7 @@ function CallLogPageInner() {
                 setCallReasonFilter("all")
                 setDepartmentFilter("all")
                 setDrilldown(NO_DRILLDOWN)
-                setDateFrom("")
-                setDateTo("")
-                setDateTimespan("all")
+                setDateTimespan(CALL_LOG_DEFAULT_TIMESPAN)
                 setSearch("")
               }}
               className="text-muted-foreground hover:text-foreground"
@@ -1885,7 +1888,16 @@ function CallLogPageInner() {
                   ? `No calls match "${debouncedSearch.trim()}"${hasFilters ? " with these filters" : ""}.`
                   : hasFilters
                     ? "No calls found matching your criteria."
-                    : "No calls yet."}
+                    : "No calls in the last 30 days."}
+                {dateTimespan !== ALL_TIME && (
+                  <Button
+                    variant="link"
+                    size="sm"
+                    onClick={() => selectDateTimespan(ALL_TIME)}
+                  >
+                    Look at all time
+                  </Button>
+                )}
               </div>
             ) : null}
           </CardContent>

@@ -20,6 +20,17 @@ export function isAllTime(timespan: string): boolean {
 // order. Numeric values are trailing day counts; see rangeForTimespan.
 export const TIMESPAN_PRESET_VALUES = ["7", "14", "30", "90", "year", ALL_TIME] as const
 
+export const CALL_LOG_DEFAULT_TIMESPAN = "30"
+
+// The window the call log opens on. A link with dates keeps them. A link with
+// any other filter and no dates (one call's id, a card that counts all time)
+// covers all time, or the calls it points to could be missing.
+export function initialCallLogTimespan(params: URLSearchParams): string {
+  if (params.get("date_from") || params.get("date_to")) return "custom"
+  const filtered = Array.from(params.keys()).some((key) => key !== "hotel_id")
+  return filtered ? ALL_TIME : CALL_LOG_DEFAULT_TIMESPAN
+}
+
 // "Today" as a UTC-anchored Date for the given IANA zone (falls back to the
 // browser zone when the hotel list hasn't loaded yet or the zone is unknown
 // to Intl). UTC anchoring keeps the day arithmetic below immune to browser
