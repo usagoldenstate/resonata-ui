@@ -4,6 +4,7 @@ import { useMemo, useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import { DateRangeFilter } from "@/components/date-range-filter"
+import { InformationalDashboard } from "@/components/informational-dashboard"
 import { RefreshButton } from "@/components/refresh-button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -134,16 +135,23 @@ async function loadDashboard(
   return { data, error }
 }
 
+// A hotel whose agent only answers questions has no bookings to report, so it
+// gets its own home page. The layout waits for the hotel list before rendering
+// this, so the wrong one never flashes.
 export default function Dashboard() {
+  const { scopeLines } = useHotel()
+  const informational = scopeLines?.reservations && !scopeLines.bookings
+  return informational ? <InformationalDashboard /> : <BookingsDashboard />
+}
+
+function BookingsDashboard() {
   const {
     hotelId,
     hotelTimezone,
     loading: hotelLoading,
     error: hotelError,
     accessState,
-    scopeLines,
   } = useHotel()
-  const showBookingCards = scopeLines?.bookings !== false
 
   const [primaryTimespan, setPrimaryTimespan] = useState("30")
   // Only the custom range is stored; preset ranges are derived per render so
@@ -460,10 +468,6 @@ export default function Dashboard() {
             </CardContent>
           </Card>
 
-          {/* Booking cards: an informational-only hotel takes no bookings, so
-              these could only be empty and their reports are hidden for it. */}
-          {showBookingCards && (
-          <>
           {/* Conversion Rate Section */}
           <Link href="/reporting/revenue" className="block">
             <Card className="metric-card border-border hover:border-primary/35 hover:shadow-md transition-[border-color,box-shadow] duration-200 cursor-pointer group h-full py-0">
@@ -604,8 +608,6 @@ export default function Dashboard() {
               </CardContent>
             </Card>
           </Link>
-          </>
-          )}
         </div>
         <section aria-label="Workspace shortcuts" className="mt-7 flex flex-col gap-6 rounded-2xl bg-[#0e0e10] p-6 text-[#f7f6f2] lg:flex-row lg:items-center lg:justify-between">
           <div>

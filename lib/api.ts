@@ -1,6 +1,7 @@
 "use client"
 
 import { env } from "./env"
+import type { InformationalOutcome, ReasonCount } from "./informational-calls"
 import type { HotelLines } from "./product-lines"
 
 export class ApiError extends Error {
@@ -402,12 +403,7 @@ export type CallOutcomeFilter =
   | "not_booked"
   | "not_bookable"
   | "pending"
-  // Informational calls only: a question was answered by the agent; handed to
-  // staff without one; neither; or the caller asked for nothing.
-  | "answered"
-  | "transfer_only"
-  | "unanswered"
-  | "no_request"
+  | InformationalOutcome // informational calls only
 
 export type CallLine = "reservations" | "sales"
 export type AgentMode = "bookings" | "informational"
@@ -584,9 +580,11 @@ export type CallStats = {
   // whose guest line takes bookings).
   informational_calls: number
   answered: number
-  transfer_only: number
-  unanswered: number
+  sent_to_staff: number
+  transfer_not_completed: number
+  not_fully_answered: number
   no_request: number
+  not_analyzed: number
   knowledge_gaps: number
   transferred: number
   // Orthogonal cancellation counts; needs_verification overlaps both groups.
@@ -630,6 +628,9 @@ export type CallDetail = {
   sales_inquiry: SalesInquiry | null
   // Every link sent to the caller on this call, oldest first.
   sent_links: SentLink[]
+  // What the caller asked. `answered` only on informational calls, and absent
+  // on those analyzed before each question was marked.
+  analytics: { questions_asked: (string | { question: string; answered?: boolean })[] | null } | null
   // Orthogonal to `outcome`: the call ended forwarded to a human.
   transferred: boolean
   transfer_department_name: string | null
@@ -1826,9 +1827,16 @@ export function fetchCalls(
     line?: CallLine
     // Guest-line calls by the agent that answered them.
     agent_mode?: AgentMode
-    // Informational calls where this was one of the reasons.
-    call_reason?: string
+    // Informational calls where this (or, given several, any of them) was one
+    // of the reasons.
+    call_reason?: string | string[]
+    // Informational calls where the agent answered at least one question,
+    // whatever the outcome.
+    questions_answered?: boolean
     knowledge_gap?: boolean
+    // The calls behind one KB suggestion, or only those it sent to staff.
+    kb_suggestion_id?: string
+    kb_led_to_transfer?: boolean
     // Narrows within whatever outcome filter is set (a transferred call keeps
     // its own outcome bucket); omit for both.
     transferred?: boolean
@@ -1962,6 +1970,41 @@ export function fetchCallMetricsMonthly(
 ) {
   return api<CallMetricsMonthlyRow[]>(
     withQuery("/api/v1/reporting/call-metrics/volume/monthly", params),
+    opts,
+  )
+}
+
+// Calls answered by the informational agent, whatever the hotel runs today.
+export type InformationalSummary = {
+  total_calls: number
+  total_call_seconds: number
+  outcomes: Record<InformationalOutcome, number> // add up to total_calls
+  // Questions, not calls; before_transfer is the part from calls then sent to staff.
+  questions_answered: { questions: number; calls: number; before_transfer: number }
+  reasons: ReasonCount[] // a call with two reasons counts under both
+  booking_interest: { reasons: string[]; calls: number; transferred_calls: number }
+  // All time, whatever the dates: a question stays open until it is answered.
+  needs_input: {
+    items: {
+      id: string
+      question: string
+      suggested_section: string | null // KB editor section id
+      suggested_section_title: string | null
+      calls: number
+      transferred_calls: number // calls sent to staff because of this question
+      last_asked_at: string
+    }[]
+    open_count: number
+    confirm_count: number
+  }
+}
+
+export function fetchInformationalSummary(
+  params: { hotel_id: string; start_date?: string; end_date?: string },
+  opts: Pick<Options, "signal"> = {},
+) {
+  return api<InformationalSummary>(
+    withQuery("/api/v1/reporting/informational/summary", params),
     opts,
   )
 }

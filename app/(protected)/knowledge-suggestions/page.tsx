@@ -1,7 +1,8 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { Suspense, useEffect, useState } from "react"
 import Link from "next/link"
+import { useSearchParams } from "next/navigation"
 import useSWR, { useSWRConfig } from "swr"
 import { toast } from "sonner"
 import {
@@ -76,10 +77,24 @@ function listKey(hotelId: string, status: KbSuggestionStatus) {
   return ["kb-suggestions", hotelId, status] as const
 }
 
+// useSearchParams requires a Suspense boundary during prerender, so the page
+// component just wraps the real one.
 export default function KnowledgeSuggestionsPage() {
+  return (
+    <Suspense fallback={null}>
+      <KnowledgeSuggestionsPageInner />
+    </Suspense>
+  )
+}
+
+function KnowledgeSuggestionsPageInner() {
   const { hotelId, hotels, loading: hotelLoading, error: hotelError, accessState } = useHotel()
   const { mutate: globalMutate } = useSWRConfig()
-  const [tab, setTab] = useState<SuggestionTab>("open")
+  // A link may name the tab to open (`?tab=confirm`).
+  const searchParams = useSearchParams()
+  const [tab, setTab] = useState<SuggestionTab>(
+    () => STATUS_TABS.find((t) => t.value === searchParams.get("tab"))?.value ?? "open",
+  )
   const status = statusOfTab(tab)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   // The suggestion whose status change is in flight (disables its buttons).

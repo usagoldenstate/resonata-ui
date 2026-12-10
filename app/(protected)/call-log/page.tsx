@@ -60,6 +60,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value"
 import {
   ApiError,
   type AgentMode,
+  type CallDetail,
   type CallLine,
   type CallListItem,
   type CallOutcomeFilter,
@@ -79,6 +80,13 @@ import {
 import { useCurrentUser } from "@/lib/current-user-context"
 import { dateRangeError, formatShortDate, rangeForTimespan } from "@/lib/date-range"
 import { useHotel } from "@/lib/hotel-context"
+import {
+  INFORMATIONAL_OUTCOMES,
+  NO_DRILLDOWN,
+  drilldownLabel,
+  parseDrilldown,
+  sharePercent,
+} from "@/lib/informational-calls"
 
 const PAGE_SIZE = 50
 
@@ -99,6 +107,7 @@ type CancellationChoice =
 type OutcomeFilter =
   | "all"
   | CallOutcomeFilter
+  | "questions_answered"
   | "knowledge_gap"
   | TransferChoice
   | CancellationChoice
@@ -116,12 +125,14 @@ const outcomeFilterOptions: Array<{
   { value: "link_sent", label: "Link Sent", for: "bookings" },
   { value: "not_booked", label: "Not Booked", for: "bookings" },
   { value: "not_bookable", label: "Not Bookable", for: "bookings" },
-  { value: "answered", label: "Answered", for: "informational" },
-  { value: "transfer_only", label: "Transfer only", for: "informational" },
-  { value: "unanswered", label: "Not answered", for: "informational" },
-  { value: "no_request", label: "No request", for: "informational" },
+  { value: "pending", label: "Pending", for: "bookings" },
+  ...INFORMATIONAL_OUTCOMES.map(({ value, label }) => ({
+    value,
+    label,
+    for: "informational" as const,
+  })),
+  { value: "questions_answered", label: "Had a question answered", for: "informational" },
   { value: "knowledge_gap", label: "Knowledge gap", for: "informational" },
-  { value: "pending", label: "Pending" },
   { value: "transferred", label: "Transferred" },
   { value: "not_transferred", label: "Not transferred" },
   { value: "cancellation_cancelled", label: "Cancelled" },
@@ -131,8 +142,10 @@ const outcomeFilterOptions: Array<{
 
 const outcomeFilterValues = new Set<string>(outcomeFilterOptions.map((o) => o.value))
 
-// The dropdown draws a divider above each of these entries: everything from
-// the first down filters on transfer, from the second on cancellation.
+// The dropdown draws a divider above each of these entries. What follows the
+// first cuts across the outcomes (a call sent to staff can have had a question
+// answered), then come transfer and cancellation.
+const firstInformationalTag: OutcomeFilter = "questions_answered"
 const firstTransferChoice: OutcomeFilter = "transferred"
 const firstCancellationChoice: OutcomeFilter = "cancellation_cancelled"
 
@@ -149,11 +162,13 @@ function isCancellationChoice(filter: OutcomeFilter): filter is CancellationChoi
 // Splits the single dropdown value back into the backend query params.
 function outcomeFilterParams(filter: OutcomeFilter): {
   outcome?: CallOutcomeFilter
+  questions_answered?: boolean
   knowledge_gap?: boolean
   transferred?: boolean
   cancellation?: CancellationFilter
 } {
   if (filter === "all") return {}
+  if (filter === "questions_answered") return { questions_answered: true }
   if (filter === "knowledge_gap") return { knowledge_gap: true }
   if (filter === "transferred") return { transferred: true }
   if (filter === "not_transferred") return { transferred: false }
@@ -212,57 +227,33 @@ function LineBadge({
 // Mirrors the backend's not-booked taxonomy categories.
 const notBookedReasonOptions = ["Price", "Availability", "Amenities", "Policy", "Other"]
 
-type OutcomeLabel =
-  | "Booked"
-  | "Link Sent"
-  | "Not Booked"
-  | "Not Bookable"
-  | "Pending"
-  | "Answered"
-  | "Transfer only"
-  | "Not answered"
-  | "No request"
+// Outcome precedence and evidence are resolved by the backend; this only says
+// how each one looks. The informational labels and hints are the dashboard's.
+const NEUTRAL_BADGE = "bg-muted text-muted-foreground border border-border"
+const GOOD_BADGE = "bg-success/10 text-success border border-success/20"
+const ATTENTION_BADGE = "bg-warning/10 text-warning border border-warning/20"
 
-// Outcome precedence and evidence are resolved by the backend.
-function deriveOutcome(call: CallListItem): OutcomeLabel {
-  const labels: Record<CallOutcomeFilter, OutcomeLabel> = {
-    booked: "Booked",
-    link_sent: "Link Sent",
-    not_booked: "Not Booked",
-    not_bookable: "Not Bookable",
-    pending: "Pending",
-    answered: "Answered",
-    transfer_only: "Transfer only",
-    unanswered: "Not answered",
-    no_request: "No request",
-  }
-  return labels[call.outcome]
+const outcomeBadgeStyles: Record<CallOutcomeFilter, string> = {
+  booked: GOOD_BADGE,
+  link_sent: ATTENTION_BADGE,
+  not_booked: "bg-[#9ca3af]/10 text-[#6b7280] border border-[#9ca3af]/20",
+  not_bookable: NEUTRAL_BADGE,
+  pending: NEUTRAL_BADGE,
+  answered: GOOD_BADGE,
+  sent_to_staff: NEUTRAL_BADGE,
+  transfer_not_completed: ATTENTION_BADGE,
+  not_fully_answered: ATTENTION_BADGE,
+  no_request: NEUTRAL_BADGE,
+  not_analyzed: NEUTRAL_BADGE,
 }
 
-function OutcomeBadge({ outcome }: { outcome: OutcomeLabel }) {
-  const styles: Record<OutcomeLabel, string> = {
-    Booked: "bg-success/10 text-success border border-success/20",
-    "Link Sent": "bg-warning/10 text-warning border border-warning/20 whitespace-nowrap",
-    "Not Booked": "bg-[#9ca3af]/10 text-[#6b7280] border border-[#9ca3af]/20 whitespace-nowrap",
-    "Not Bookable": "bg-muted text-muted-foreground border border-border whitespace-nowrap",
-    Pending: "bg-muted text-muted-foreground border border-border",
-    Answered: "bg-success/10 text-success border border-success/20",
-    "Transfer only": "bg-muted text-muted-foreground border border-border whitespace-nowrap",
-    "Not answered": "bg-warning/10 text-warning border border-warning/20 whitespace-nowrap",
-    "No request": "bg-muted text-muted-foreground border border-border whitespace-nowrap",
-  }
-  const titles: Partial<Record<OutcomeLabel, string>> = {
-    Answered: "The agent answered at least one of the caller's questions",
-    "Transfer only": "Handed to staff without the agent answering a question",
-    "Not answered": "The caller asked for something the agent neither answered nor transferred",
-    "No request": "The caller never asked for anything: silence, a hang-up or a wrong number",
-  }
+function OutcomeBadge({ outcome }: { outcome: CallOutcomeFilter }) {
   return (
     <span
-      className={`px-3 py-1 rounded-full text-xs font-medium ${styles[outcome]}`}
-      title={titles[outcome]}
+      className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap ${outcomeBadgeStyles[outcome]}`}
+      title={INFORMATIONAL_OUTCOMES.find((o) => o.value === outcome)?.hint}
     >
-      {outcome}
+      {outcomeFilterOptions.find((o) => o.value === outcome)?.label}
     </span>
   )
 }
@@ -473,6 +464,35 @@ function CallReasonPanel({ call }: { call: CallListItem }) {
         <CallReasonChips reasons={reasons} />
         {call.analytics?.knowledge_gap && <KnowledgeGapBadge />}
       </div>
+    </div>
+  )
+}
+
+// The questions behind the dashboard's "questions answered" number, so it can
+// be checked against the transcript below.
+function CallQuestionsPanel({ analytics }: { analytics: CallDetail["analytics"] | undefined }) {
+  const questions = (analytics?.questions_asked ?? []).flatMap((q) =>
+    typeof q === "object" && q.answered !== undefined ? [q] : [],
+  )
+  if (questions.length === 0) return null
+  const answered = questions.filter((q) => q.answered).length
+  return (
+    <div className="mb-6">
+      <h4 className="text-sm font-semibold text-foreground mb-3">
+        Questions answered: {answered} of {questions.length}
+      </h4>
+      <ul className="space-y-1.5 text-sm text-muted-foreground">
+        {questions.map((q, index) => (
+          <li key={index} className="flex items-start gap-2">
+            {q.answered ? (
+              <Check className="mt-0.5 size-4 shrink-0 text-success" aria-label="Answered" />
+            ) : (
+              <X className="mt-0.5 size-4 shrink-0 text-warning" aria-label="Not answered" />
+            )}
+            {q.question}
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
@@ -1046,8 +1066,17 @@ function CallLogPageInner() {
     const param = searchParams.get("line")
     return param && lineFilterValues.has(param as CallLine) ? (param as CallLine) : "all"
   })
-  const [modeFilter, setModeFilter] = useState<"all" | AgentMode>("all")
-  const [callReasonFilter, setCallReasonFilter] = useState("all")
+  const [modeFilter, setModeFilter] = useState<"all" | AgentMode>(() => {
+    const param = searchParams.get("agent_mode")
+    return param === "informational" || param === "bookings" ? param : "all"
+  })
+  const [callReasonFilter, setCallReasonFilter] = useState(() => {
+    const reasons = searchParams.getAll("call_reason")
+    return reasons.length === 1 ? reasons[0] : "all"
+  })
+  // Filters with no dropdown of their own, set by a link from the
+  // informational dashboard and shown as one removable chip.
+  const [drilldown, setDrilldown] = useState(() => parseDrilldown(searchParams))
   const [offset, setOffset] = useState(0)
   const effectiveLine: "all" | CallLine = salesOnly
     ? "sales"
@@ -1116,12 +1145,14 @@ function CallLogPageInner() {
   const guestView = effectiveLine !== "sales"
   const appliedModeFilter: "all" | AgentMode = guestView ? modeFilter : "all"
   const appliedCallReasonFilter = guestView ? callReasonFilter : "all"
+  const appliedDrilldown = guestView ? drilldown : NO_DRILLDOWN
+  const appliedDrilldownLabel = drilldownLabel(appliedDrilldown)
 
   // Any filter or hotel change restarts pagination from the first page.
   useEffect(() => {
     setOffset(0)
     setExpandedRow(null)
-  }, [scopeKey, appliedOutcomeFilter, appliedReasonFilter, appliedSubcategoryFilter, appliedModeFilter, appliedCallReasonFilter, dateFrom, dateTo, debouncedSearch, effectiveLine])
+  }, [scopeKey, appliedOutcomeFilter, appliedReasonFilter, appliedSubcategoryFilter, appliedModeFilter, appliedCallReasonFilter, appliedDrilldown, dateFrom, dateTo, debouncedSearch, effectiveLine])
 
   const listKey = scopeKey
     ? ([
@@ -1137,6 +1168,7 @@ function CallLogPageInner() {
         effectiveLine,
         appliedModeFilter,
         appliedCallReasonFilter,
+        appliedDrilldown,
       ] as const)
     : null
   const {
@@ -1144,7 +1176,7 @@ function CallLogPageInner() {
     isValidating: loading,
     error: errorRaw,
     mutate: refreshCalls,
-  } = useSWR(listKey, ([, ids, off, filter, reason, subcategory, from, to, q, line, mode, callReason]) =>
+  } = useSWR(listKey, ([, ids, off, filter, reason, subcategory, from, to, q, line, mode, callReason, drill]) =>
     fetchCalls({
       hotel_id: ids.split(","),
       limit: PAGE_SIZE,
@@ -1157,7 +1189,9 @@ function CallLogPageInner() {
       q: q.trim() || undefined,
       line: line === "all" ? undefined : line,
       agent_mode: mode === "all" ? undefined : mode,
-      call_reason: callReason === "all" ? undefined : callReason,
+      call_reason: callReason === "all" ? drill.reasons : callReason,
+      kb_suggestion_id: drill.kbSuggestionId ?? undefined,
+      kb_led_to_transfer: drill.kbLedToTransfer || undefined,
     }),
   )
   const error = errorRaw ? describeError(errorRaw) : null
@@ -1252,6 +1286,7 @@ function CallLogPageInner() {
     appliedSubcategoryFilter !== "all" ||
     appliedModeFilter !== "all" ||
     appliedCallReasonFilter !== "all" ||
+    appliedDrilldownLabel !== null ||
     dateFrom !== "" ||
     dateTo !== "" ||
     search.trim() !== "" ||
@@ -1274,19 +1309,9 @@ function CallLogPageInner() {
     : items.some((call) => call.line !== "sales" && call.agent_mode !== "informational")
   const informationalOnly = hasInformational && !hasBookings
   const mixedModes = hasInformational && hasBookings
-  // Real requests: informational calls that have been assessed and where the
-  // caller asked for something.
-  const informationalRequests = stats
-    ? stats.answered + stats.transfer_only + stats.unanswered
-    : 0
   // Assessed bookings-agent calls only, so informational calls on a mixed
   // scope never dilute the bookable rate.
-  const informationalPending = stats
-    ? informationalCount - informationalRequests - stats.no_request
-    : 0
-  const decidedCount = stats
-    ? statsTotal - informationalCount - (stats.pending - informationalPending)
-    : 0
+  const decidedCount = stats ? statsTotal - informationalCount - stats.pending : 0
   const reasonHeader = informationalOnly
     ? "Call Reasons"
     : mixedModes
@@ -1329,11 +1354,16 @@ function CallLogPageInner() {
             <>
               <StatTile
                 icon={MessagesSquare}
-                value={formatRate(stats?.answered ?? 0, informationalRequests)}
-                label="Answered by agent"
+                value={
+                  stats
+                    ? (sharePercent(stats.answered, informationalCount) ??
+                      stats.answered.toLocaleString())
+                    : "—"
+                }
+                label="Answered without staff"
                 detail={
                   stats
-                    ? `${stats.answered} of ${informationalRequests} calls with a request`
+                    ? `${stats.answered} of ${informationalCount} ${informationalCount === 1 ? "call" : "calls"}`
                     : undefined
                 }
               />
@@ -1432,7 +1462,7 @@ function CallLogPageInner() {
               </SelectContent>
             </Select>
           )}
-          {guestView && mixedModes && (
+          {guestView && (mixedModes || modeFilter !== "all") && (
             <Select
               value={modeFilter}
               onValueChange={(value) => setModeFilter(value as "all" | AgentMode)}
@@ -1471,7 +1501,8 @@ function CallLogPageInner() {
                     )
                     .map((option) => (
                       <Fragment key={option.value}>
-                        {(option.value === firstTransferChoice ||
+                        {(option.value === firstInformationalTag ||
+                          option.value === firstTransferChoice ||
                           option.value === firstCancellationChoice) && <SelectSeparator />}
                         <SelectItem value={option.value}>{option.label}</SelectItem>
                       </Fragment>
@@ -1479,7 +1510,14 @@ function CallLogPageInner() {
                 </SelectContent>
               </Select>
               {(hasInformational || callReasonFilter !== "all") && (
-                <Select value={callReasonFilter} onValueChange={setCallReasonFilter}>
+                <Select
+                  value={callReasonFilter}
+                  onValueChange={(value) => {
+                    setCallReasonFilter(value)
+                    // One reason replaces the several a link came with.
+                    setDrilldown((prev) => ({ ...prev, reasons: [] }))
+                  }}
+                >
                   <SelectTrigger className="w-56 bg-card border-border">
                     <SelectValue placeholder="Call reasons" />
                   </SelectTrigger>
@@ -1556,6 +1594,17 @@ function CallLogPageInner() {
             onCustomEnd={setDateTo}
           />
 
+          {appliedDrilldownLabel && (
+            <button
+              type="button"
+              onClick={() => setDrilldown(NO_DRILLDOWN)}
+              aria-label={`Remove filter: ${appliedDrilldownLabel}`}
+              className="inline-flex items-center gap-2 rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-accent-foreground hover:bg-accent/70"
+            >
+              {appliedDrilldownLabel} <X className="size-3.5" />
+            </button>
+          )}
+
           {hasFilters && (
             <Button
               variant="ghost"
@@ -1566,6 +1615,7 @@ function CallLogPageInner() {
                 setNotBookedSubcategoryFilter("all")
                 setModeFilter("all")
                 setCallReasonFilter("all")
+                setDrilldown(NO_DRILLDOWN)
                 setDateFrom("")
                 setDateTo("")
                 setDateTimespan("all")
@@ -1604,7 +1654,6 @@ function CallLogPageInner() {
               <tbody className="text-sm">
                 {items.map((call) => {
                   const startedAt = parseUtc(call.created_at)
-                  const outcome = deriveOutcome(call)
                   const callHotelId = call.hotel_id
                   const transcript = expandedRow === call.id ? transcriptForExpandedRow : null
                   return (
@@ -1680,7 +1729,7 @@ function CallLogPageInner() {
                           ) : call.agent_mode === "informational" ? (
                             <div className="flex items-center gap-1.5">
                               <span className="shrink-0">
-                                <OutcomeBadge outcome={outcome} />
+                                <OutcomeBadge outcome={call.outcome} />
                               </span>
                               <CompactCallTags
                                 transferred={call.transferred}
@@ -1690,7 +1739,7 @@ function CallLogPageInner() {
                             </div>
                           ) : (
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <OutcomeBadge outcome={outcome} />
+                              <OutcomeBadge outcome={call.outcome} />
                               {call.transferred && (
                                 <TransferBadge department={call.transfer_department_name} />
                               )}
@@ -1765,6 +1814,7 @@ function CallLogPageInner() {
                                 </>
                               )}
                               <CallReasonPanel call={call} />
+                              <CallQuestionsPanel analytics={transcriptDetail?.analytics} />
                               <h4 className="text-sm font-semibold text-foreground mb-4">
                                 Call Transcript
                               </h4>
