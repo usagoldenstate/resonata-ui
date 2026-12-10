@@ -20,6 +20,10 @@ test('a dashboard link is read back as the same call-log filter', () => {
   const kb = parseDrilldown(read(informationalCallsHref({ kbSuggestionId: 'abc', kbLedToTransfer: true })))
   assert.deepEqual(kb, { ...NO_DRILLDOWN, kbSuggestionId: 'abc', kbLedToTransfer: true })
   assert.match(drilldownLabel(kb), /Sent to staff/)
+  // A department is the dropdown's own value too.
+  const department = read(informationalCallsHref({ range, department: 'Food & Beverage' }))
+  assert.equal(department.get('transfer_department'), 'Food & Beverage')
+  assert.deepEqual(parseDrilldown(department), NO_DRILLDOWN)
 })
 
 test('one reason is the dropdown\'s job, and junk is ignored', () => {

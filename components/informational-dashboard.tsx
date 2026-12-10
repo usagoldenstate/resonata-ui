@@ -106,9 +106,8 @@ export function InformationalDashboard() {
         <div className="dashboard-grid grid grid-cols-1 xl:grid-cols-2 gap-5">
           <OutcomesCard data={data} range={range} />
           <ReasonsCard data={data} range={range} />
-          <div className="xl:col-span-2">
-            <NeedsInputCard data={data} />
-          </div>
+          <DepartmentsCard data={data} range={range} />
+          <NeedsInputCard data={data} />
         </div>
       </main>
     </div>
@@ -276,6 +275,34 @@ function ReasonsCard({ data, range }: CardProps) {
   )
 }
 
+// Adds up to "Sent to staff" in the outcomes card.
+function DepartmentsCard({ data, range }: CardProps) {
+  const departments = data?.departments ?? []
+  const sent = data?.outcomes.sent_to_staff ?? 0
+  return (
+    <DashboardCard title="Where calls went" subtitle="Calls sent to staff, by department">
+      {departments.length > 0 ? (
+        <div className="-mx-2 space-y-1">
+          {departments.map(({ department, calls }) => (
+            <CountRow
+              key={department ?? ""}
+              label={department ?? "Other number"}
+              count={calls}
+              max={departments[0].calls}
+              share={sharePercent(calls, sent)}
+              href={department ? informationalCallsHref({ range, department }) : undefined}
+            />
+          ))}
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {data ? "No transfer departments set up yet." : "Loading..."}
+        </p>
+      )}
+    </DashboardCard>
+  )
+}
+
 function NeedsInputCard({ data }: { data: InformationalSummary | undefined }) {
   const needs = data?.needs_input
   return (
@@ -399,7 +426,7 @@ function CountRow({
   count: number | undefined
   max: number
   share?: string | null
-  href: string
+  href?: string // omitted when no filter lists these calls
 }) {
   const body = (
     <>
@@ -422,7 +449,7 @@ function CountRow({
     </>
   )
   // Nothing to open behind a zero.
-  if (!count) return <div className="px-2 py-1.5">{body}</div>
+  if (!count || !href) return <div className="px-2 py-1.5">{body}</div>
   return (
     <Link href={href} className="group block rounded-lg px-2 py-1.5 hover:bg-muted/50">
       {body}

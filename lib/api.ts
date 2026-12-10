@@ -1840,12 +1840,23 @@ export function fetchCalls(
     // Narrows within whatever outcome filter is set (a transferred call keeps
     // its own outcome bucket); omit for both.
     transferred?: boolean
+    // Only calls sent to this transfer department, by its name at the time.
+    transfer_department?: string
     // Likewise narrows within the outcome / transfer filters.
     cancellation?: CancellationFilter
   },
   opts: Pick<Options, "signal"> = {},
 ) {
   return api<CallListPage>(withQuery("/api/v1/calls", params), opts)
+}
+
+// The call log's department filter: current transfer departments, then any
+// renamed or deleted one that calls were sent to.
+export function fetchCallDepartments(
+  params: { hotel_id: string | string[] },
+  opts: Pick<Options, "signal"> = {},
+) {
+  return api<string[]>(withQuery("/api/v1/calls/departments", params), opts)
 }
 
 // Honors hotel + date range only: the backend ignores outcome / transfer /
@@ -1983,6 +1994,9 @@ export type InformationalSummary = {
   questions_answered: { questions: number; calls: number; before_transfer: number }
   reasons: ReasonCount[] // a call with two reasons counts under both
   booking_interest: { reasons: string[]; calls: number; transferred_calls: number }
+  // Most calls first; they add up to outcomes.sent_to_staff. Current departments
+  // are listed even with no calls; null = the number matched no department.
+  departments: { department: string | null; calls: number }[]
   // All time, whatever the dates: a question stays open until it is answered.
   needs_input: {
     items: {

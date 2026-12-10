@@ -71,6 +71,7 @@ import {
   type CancellationStatus,
   type SentLink,
   deleteCall,
+  fetchCallDepartments,
   fetchCallDetail,
   fetchCallStats,
   fetchCallReasons,
@@ -1074,6 +1075,9 @@ function CallLogPageInner() {
     const reasons = searchParams.getAll("call_reason")
     return reasons.length === 1 ? reasons[0] : "all"
   })
+  const [departmentFilter, setDepartmentFilter] = useState(
+    () => searchParams.get("transfer_department") || "all",
+  )
   // Filters with no dropdown of their own, set by a link from the
   // informational dashboard and shown as one removable chip.
   const [drilldown, setDrilldown] = useState(() => parseDrilldown(searchParams))
@@ -1133,6 +1137,17 @@ function CallLogPageInner() {
   )
   const callReasonGroups = Array.from(new Set((callReasons ?? []).map((r) => r.group)))
 
+  const { data: departments } = useSWR(
+    scopeKey ? (["call-log-departments", scopeKey] as const) : null,
+    ([, ids]) => fetchCallDepartments({ hotel_id: ids.split(",") }),
+  )
+  // A picked department stays listed when the hotel in view has none by that
+  // name, so the filter is always visible and can be cleared.
+  const departmentOptions = [...(departments ?? [])]
+  if (departmentFilter !== "all" && !departmentOptions.includes(departmentFilter)) {
+    departmentOptions.push(departmentFilter)
+  }
+
   // A sales-only scope hides the outcome / not-booked controls, so their
   // state must not reach the request either: a filter picked on a
   // reservations hotel would otherwise silently empty this log with nothing
@@ -1152,7 +1167,7 @@ function CallLogPageInner() {
   useEffect(() => {
     setOffset(0)
     setExpandedRow(null)
-  }, [scopeKey, appliedOutcomeFilter, appliedReasonFilter, appliedSubcategoryFilter, appliedModeFilter, appliedCallReasonFilter, appliedDrilldown, dateFrom, dateTo, debouncedSearch, effectiveLine])
+  }, [scopeKey, appliedOutcomeFilter, appliedReasonFilter, appliedSubcategoryFilter, appliedModeFilter, appliedCallReasonFilter, departmentFilter, appliedDrilldown, dateFrom, dateTo, debouncedSearch, effectiveLine])
 
   const listKey = scopeKey
     ? ([
@@ -1169,6 +1184,7 @@ function CallLogPageInner() {
         appliedModeFilter,
         appliedCallReasonFilter,
         appliedDrilldown,
+        departmentFilter,
       ] as const)
     : null
   const {
@@ -1176,7 +1192,7 @@ function CallLogPageInner() {
     isValidating: loading,
     error: errorRaw,
     mutate: refreshCalls,
-  } = useSWR(listKey, ([, ids, off, filter, reason, subcategory, from, to, q, line, mode, callReason, drill]) =>
+  } = useSWR(listKey, ([, ids, off, filter, reason, subcategory, from, to, q, line, mode, callReason, drill, department]) =>
     fetchCalls({
       hotel_id: ids.split(","),
       limit: PAGE_SIZE,
@@ -1192,6 +1208,7 @@ function CallLogPageInner() {
       call_reason: callReason === "all" ? drill.reasons : callReason,
       kb_suggestion_id: drill.kbSuggestionId ?? undefined,
       kb_led_to_transfer: drill.kbLedToTransfer || undefined,
+      transfer_department: department === "all" ? undefined : department,
     }),
   )
   const error = errorRaw ? describeError(errorRaw) : null
@@ -1280,18 +1297,6 @@ function CallLogPageInner() {
   // A search's count stops at a cap; the total is then a lower bound.
   const totalCapped = page?.total_capped ?? false
   const totalLabel = `${total.toLocaleString()}${totalCapped ? "+" : ""}`
-  const hasFilters =
-    appliedOutcomeFilter !== "all" ||
-    appliedReasonFilter !== "all" ||
-    appliedSubcategoryFilter !== "all" ||
-    appliedModeFilter !== "all" ||
-    appliedCallReasonFilter !== "all" ||
-    appliedDrilldownLabel !== null ||
-    dateFrom !== "" ||
-    dateTo !== "" ||
-    search.trim() !== "" ||
-    (bothLines && lineFilter !== "all")
-
   const statsTotal = stats?.total_calls ?? 0
   // Bookable = every call that had a verdict other than not_bookable. Pending
   // calls have no verdict yet, so they're left out of the denominator.
@@ -1309,6 +1314,22 @@ function CallLogPageInner() {
     : items.some((call) => call.line !== "sales" && call.agent_mode !== "informational")
   const informationalOnly = hasInformational && !hasBookings
   const mixedModes = hasInformational && hasBookings
+  // Dashboard links always ask for informational calls. With no bookings calls
+  // in view that narrows nothing, so it is neither shown nor counted as a filter.
+  const showModeFilter =
+    guestView && (modeFilter === "informational" ? hasBookings : modeFilter === "bookings" || mixedModes)
+  const hasFilters =
+    appliedOutcomeFilter !== "all" ||
+    appliedReasonFilter !== "all" ||
+    appliedSubcategoryFilter !== "all" ||
+    (showModeFilter && modeFilter !== "all") ||
+    appliedCallReasonFilter !== "all" ||
+    departmentFilter !== "all" ||
+    appliedDrilldownLabel !== null ||
+    dateFrom !== "" ||
+    dateTo !== "" ||
+    search.trim() !== "" ||
+    (bothLines && lineFilter !== "all")
   // Assessed bookings-agent calls only, so informational calls on a mixed
   // scope never dilute the bookable rate.
   const decidedCount = stats ? statsTotal - informationalCount - stats.pending : 0
@@ -1462,7 +1483,7 @@ function CallLogPageInner() {
               </SelectContent>
             </Select>
           )}
-          {guestView && (mixedModes || modeFilter !== "all") && (
+          {showModeFilter && (
             <Select
               value={modeFilter}
               onValueChange={(value) => setModeFilter(value as "all" | AgentMode)}
@@ -1580,6 +1601,22 @@ function CallLogPageInner() {
             </>
           )}
 
+          {departmentOptions.length > 0 && (
+            <Select value={departmentFilter} onValueChange={setDepartmentFilter}>
+              <SelectTrigger className="w-44 bg-card border-border" aria-label="Department">
+                <SelectValue placeholder="All departments" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All departments</SelectItem>
+                {departmentOptions.map((name) => (
+                  <SelectItem key={name} value={name}>
+                    {name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+
           {/* Call-date range */}
           <DateRangeFilter
             variant="toolbar"
@@ -1615,6 +1652,7 @@ function CallLogPageInner() {
                 setNotBookedSubcategoryFilter("all")
                 setModeFilter("all")
                 setCallReasonFilter("all")
+                setDepartmentFilter("all")
                 setDrilldown(NO_DRILLDOWN)
                 setDateFrom("")
                 setDateTo("")
@@ -1642,6 +1680,7 @@ function CallLogPageInner() {
                   <th className="p-4 font-medium">Call ID</th>
                   <th className="p-4 font-medium">Duration</th>
                   <th className="p-4 font-medium">Outcome</th>
+                  <th className="p-4 font-medium">Department</th>
                   <th className="p-4 font-medium">{reasonHeader}</th>
                   <th className="p-4 font-medium">Notes</th>
                   {isPlatformAdmin && (
@@ -1751,6 +1790,11 @@ function CallLogPageInner() {
                             </div>
                           )}
                         </td>
+                        <td className="p-4 whitespace-nowrap text-card-foreground">
+                          {(call.transferred && call.transfer_department_name) || (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
                         <td className="p-4">
                           {call.analytics?.call_reason ? (
                             <CallReasonsCell reasons={callReasonsOf(call)} />
@@ -1797,7 +1841,7 @@ function CallLogPageInner() {
                       </tr>
                       {expandedRow === call.id && (
                         <tr key={`${call.id}-transcript`} className="bg-muted/20">
-                          <td colSpan={(isPlatformAdmin ? 10 : 9) + (portfolio ? 1 : 0)} className="p-0">
+                          <td colSpan={(isPlatformAdmin ? 11 : 10) + (portfolio ? 1 : 0)} className="p-0">
                             <div className="p-6 border-b border-border">
                               {transcript?.hasRecording && (
                                 <div className="mb-6">

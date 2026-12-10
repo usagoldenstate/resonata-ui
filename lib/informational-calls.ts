@@ -95,6 +95,7 @@ type CallsLink = {
   transferred?: boolean
   kbSuggestionId?: string
   kbLedToTransfer?: boolean
+  department?: string
 }
 
 export function informationalCallsHref(link: CallsLink = {}): string {
@@ -106,6 +107,7 @@ export function informationalCallsHref(link: CallsLink = {}): string {
   if (link.transferred) params.set("transferred", "true")
   if (link.kbSuggestionId) params.set("kb_suggestion_id", link.kbSuggestionId)
   if (link.kbLedToTransfer) params.set("kb_led_to_transfer", "true")
+  if (link.department) params.set("transfer_department", link.department)
   return `/call-log?${params}`
 }
 
