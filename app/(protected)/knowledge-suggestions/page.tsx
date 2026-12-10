@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useEffect, useState } from "react"
+import { Suspense, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import useSWR, { useSWRConfig } from "swr"
@@ -152,6 +152,19 @@ function KnowledgeSuggestionsPageInner() {
     (s) => status !== "open" || (tab === "confirm" ? s.kind === "confirm" : s.kind !== "confirm"),
   )
 
+  // A link may name one suggestion (`?suggestion=<id>`): once its card is on
+  // the page, scroll it to the top and highlight it, a single time.
+  const linkedId = useRef(searchParams.get("suggestion"))
+  const [highlightedId, setHighlightedId] = useState<string | null>(null)
+  useEffect(() => {
+    const id = linkedId.current
+    const card = id ? document.getElementById(`suggestion-${id}`) : null
+    if (!card) return
+    linkedId.current = null
+    card.scrollIntoView({ block: "start" })
+    setHighlightedId(id)
+  }, [data])
+
   return (
     <div className="flex min-h-screen bg-background">
       <Sidebar />
@@ -231,6 +244,8 @@ function KnowledgeSuggestionsPageInner() {
                   suggestion={suggestion}
                   expanded={expanded.has(suggestion.id)}
                   busy={pendingId === suggestion.id}
+                  highlighted={highlightedId === suggestion.id}
+                  onHighlightEnd={() => setHighlightedId(null)}
                   onToggle={() =>
                     setExpanded((prev) => {
                       const next = new Set(prev)
@@ -255,6 +270,8 @@ function SuggestionCard({
   suggestion,
   expanded,
   busy,
+  highlighted,
+  onHighlightEnd,
   onToggle,
   onChangeStatus,
 }: {
@@ -262,6 +279,8 @@ function SuggestionCard({
   suggestion: KbSuggestion
   expanded: boolean
   busy: boolean
+  highlighted: boolean
+  onHighlightEnd: () => void
   onToggle: () => void
   onChangeStatus: (next: KbSuggestionStatus) => void
 }) {
@@ -270,7 +289,14 @@ function SuggestionCard({
   // Open "please confirm" item: the agent said the hotel doesn't have this.
   const confirming = suggestion.kind === "confirm" && suggestion.status === "open"
   return (
-    <Card className="border-border">
+    // The scroll margin clears the fixed bar at the top on phones.
+    <Card
+      id={`suggestion-${suggestion.id}`}
+      className={`scroll-mt-20 border-border md:scroll-mt-6 ${highlighted ? "highlight-fade" : ""}`}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) onHighlightEnd()
+      }}
+    >
       <CardContent className="p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <h3 className="text-base font-semibold text-card-foreground">{suggestion.question}</h3>

@@ -3,7 +3,7 @@
 import { useMemo, useState, type ReactNode } from "react"
 import Link from "next/link"
 import useSWR from "swr"
-import { AlertTriangle, ArrowUpRight, ChevronRight, PencilLine } from "lucide-react"
+import { AlertTriangle, ArrowUpRight, ChevronRight, Eye } from "lucide-react"
 
 import { DateRangeFilter } from "@/components/date-range-filter"
 import { RefreshButton } from "@/components/refresh-button"
@@ -20,7 +20,7 @@ import {
   sharePercent,
   topReasons,
 } from "@/lib/informational-calls"
-import { KB_SUGGESTIONS_ROUTE, knowledgeBaseHref } from "@/lib/kb-suggestions"
+import { KB_SUGGESTIONS_ROUTE, kbSuggestionHref } from "@/lib/kb-suggestions"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
 
 const DEFAULT_DAYS = 7
@@ -346,12 +346,11 @@ function NeedsInputCard({ data }: { data: InformationalSummary | undefined }) {
                 </p>
               </div>
               <Link
-                href={knowledgeBaseHref(item.suggested_section)}
-                aria-label={`Edit the knowledge base: ${item.question}`}
-                title={item.suggested_section_title ?? undefined}
+                href={kbSuggestionHref(item.id)}
+                aria-label={`View suggestion: ${item.question}`}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-medium text-card-foreground hover:border-primary/35 hover:text-primary"
               >
-                <PencilLine className="size-3.5" /> Edit
+                <Eye className="size-3.5" /> View
               </Link>
             </li>
           ))}

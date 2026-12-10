@@ -4,6 +4,11 @@
 
 export const KB_SUGGESTIONS_ROUTE = "/knowledge-suggestions"
 
+// Opens the page at one open suggestion, briefly highlighted.
+export function kbSuggestionHref(id: string): string {
+  return `${KB_SUGGESTIONS_ROUTE}?suggestion=${encodeURIComponent(id)}`
+}
+
 export function kbSuggestionCountsKey(hotelId: string) {
   return ["kb-suggestion-counts", hotelId] as const
 }

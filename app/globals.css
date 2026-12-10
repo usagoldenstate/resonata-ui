@@ -200,6 +200,15 @@
   .kb-editor [data-slot="card-header"] { padding-inline: 1rem; }
 }
 
+/* Points out the card a link led to: holds, then fades to its own colors. */
+@keyframes highlight-fade {
+  0%, 40% {
+    background-color: color-mix(in srgb, var(--primary) 8%, var(--card));
+    border-color: var(--primary);
+  }
+}
+.highlight-fade { animation: highlight-fade 3s ease-out; }
+
 /* Honor reduced motion for shared controls and Radix overlays too. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
