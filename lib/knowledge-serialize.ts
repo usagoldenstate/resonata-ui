@@ -19,7 +19,7 @@ type Field = {
   custom?: boolean
 }
 
-type CatalogItem = Record<string, string | null | undefined>
+type CatalogItem = Record<string, string | boolean | null | undefined>
 
 type PoolCard = {
   name: string
