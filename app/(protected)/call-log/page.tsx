@@ -281,6 +281,43 @@ function KnowledgeGapBadge() {
   )
 }
 
+// The knowledge-gap tag in a table row: folded behind a "+1" so the outcome
+// cell keeps its width, and shown in full only when clicked (which does not
+// open the call).
+function KnowledgeGapToggle() {
+  const [open, setOpen] = useState(false)
+  if (open) {
+    return (
+      <button
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation()
+          setOpen(false)
+        }}
+        aria-label="Hide the knowledge gap tag"
+        className="inline-flex"
+      >
+        <KnowledgeGapBadge />
+      </button>
+    )
+  }
+  return (
+    <button
+      type="button"
+      onClick={(event) => {
+        // The row's click opens the whole call; this shows only the tag.
+        event.stopPropagation()
+        setOpen(true)
+      }}
+      title="Knowledge gap"
+      aria-label="Show 1 more tag: knowledge gap"
+      className="shrink-0 rounded border border-border bg-card px-1.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+    >
+      +1
+    </button>
+  )
+}
+
 // Everything an informational call was about, in the order it came up. The
 // reasons are equals: the backend stores them as a first plus the rest, but
 // nothing ranks them, so they are always shown as one list.
@@ -1627,7 +1664,7 @@ function CallLogPageInner() {
                               {call.transferred && (
                                 <TransferBadge department={call.transfer_department_name} />
                               )}
-                              {call.analytics?.knowledge_gap && <KnowledgeGapBadge />}
+                              {call.analytics?.knowledge_gap && <KnowledgeGapToggle />}
                               <CancellationBadges
                                 outcome={call.cancellation_outcome}
                                 status={call.cancellation_status}
