@@ -14,7 +14,8 @@ import {
   ArrowUpRight,
   PhoneCall,
   BookOpen,
-  ChevronRight,
+  ChartNoAxesColumn,
+  CircleSlash,
   Clock,
   DollarSign,
   GitCompareArrows,
@@ -320,10 +321,10 @@ function BookingsDashboard() {
       <Sidebar />
       <main className="app-content flex-1 p-8">
         {/* Header */}
-        <div className="dashboard-intro flex flex-wrap items-start justify-between gap-4 mb-8">
+        <div className="dashboard-intro flex flex-wrap items-center justify-between gap-4 mb-6">
           <div>
-            <p className="app-eyebrow mb-3">Performance overview</p>
-            <h1 className="text-2xl font-semibold text-foreground">Your hotel, at a glance.</h1>
+            <p className="app-eyebrow mb-1">Dashboard</p>
+            <h1 className="text-2xl font-semibold text-foreground">Performance overview</h1>
             <div className="flex flex-wrap items-center gap-2 mt-1">
               <DateRangeFilter
                 variant="header"
@@ -393,14 +394,59 @@ function BookingsDashboard() {
         ) : null}
 
         {/* Main Grid - 2x2 */}
-        <div className="dashboard-grid grid grid-cols-1 xl:grid-cols-2 gap-5">
+        <div className="dashboard-grid grid grid-cols-1 min-[1100px]:grid-cols-2 gap-4">
+          <Link href="/reporting/revenue" className="block">
+            <Card className="metric-card revenue-tile relative isolate overflow-hidden hover:border-primary/35 hover:shadow-md transition-[border-color,box-shadow] duration-200 cursor-pointer group h-full py-0">
+              <svg aria-hidden="true" viewBox="0 0 480 260" preserveAspectRatio="none" className="absolute inset-0 -z-10 size-full" fill="none" stroke="#ff935b">
+                {Array.from({ length: 17 }, (_, i) => (
+                  <path key={i} opacity={0.18 + i * 0.024}
+                    d={`M 100 300 C 290 ${290 - i * 14}, 360 ${-80 + i * 24}, 510 ${65 + i * 6}`} />
+                ))}
+              </svg>
+              <CardContent className="p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h3 className="text-lg font-semibold text-white">Projected Revenue</h3>
+                    <p className="text-xs text-white/75">Room revenue from bookings</p>
+                  </div>
+                  <ArrowUpRight className="size-5 text-white/75 group-hover:text-orange-300" />
+                </div>
+
+                <div className="flex items-baseline gap-2 mb-4">
+                  <span className="metric-value text-4xl font-semibold text-white">
+                    {primary.loading ? "..." : formatMoney(revenueCents, currency)}
+                  </span>
+                  {revenueDiff !== null && (
+                    <span className={`text-sm flex items-center gap-1 ${revenueDiff >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                      {revenueDiff >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                      {Math.abs(revenueDiff).toFixed(1)}%
+                    </span>
+                  )}
+                </div>
+
+                {/* ADR */}
+                <div className="flex items-center gap-3 rounded-lg border border-white/15 bg-white/5 px-4 py-3">
+                  <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center">
+                    <DollarSign className="w-4 h-4 text-orange-300" />
+                  </div>
+                  <div>
+                    <p className="text-xl font-semibold text-white leading-tight">
+                      {primary.loading ? "..." : formatMoney(adrCents, currency)}
+                    </p>
+                    <p className="text-xs text-white/75">ADR · average daily rate</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </Link>
           {/* Call Volume Section */}
           <Card className="metric-card border-border hover:border-primary/35 hover:shadow-md transition-[border-color,box-shadow] duration-200 group h-full py-0">
             <CardContent className="p-6">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                <Link href="/reporting/call-volume" className="flex-1">
-                  <h3 className="text-lg font-semibold text-card-foreground">Call Volume</h3>
-                  <p className="text-xs text-muted-foreground">Daily call trends and patterns</p>
+              <div className="flex min-h-10 flex-wrap items-center justify-between gap-3 mb-4">
+                <Link href="/reporting/call-volume" className="shrink-0">
+                  <h3 className="flex items-center gap-2 text-lg font-bold text-card-foreground">
+                    <PhoneCall className="size-4 text-primary" /> Call Volume
+                  </h3>
                 </Link>
                 <div className="flex items-center gap-2">
                   <div className="flex items-center bg-muted rounded-lg p-0.5 border border-border" onClick={(e) => e.preventDefault()}>
@@ -413,7 +459,7 @@ function BookingsDashboard() {
                           : "text-muted-foreground hover:text-foreground"
                       }`}
                     >
-                      Bookable Calls
+                      Bookable
                     </button>
                     <button
                       aria-pressed={callVolumeType === "total"}
@@ -424,11 +470,11 @@ function BookingsDashboard() {
                           : "text-muted-foreground hover:text-foreground"
                       }`}
                     >
-                      Total Calls
+                      Total
                     </button>
                   </div>
                   <Link href="/reporting/call-volume" aria-label="View call volume report">
-                    <ChevronRight className="size-8 rounded-full border border-border p-1.5 text-muted-foreground group-hover:border-primary/30 group-hover:text-primary transition-colors" />
+                    <ArrowUpRight className="size-5 text-muted-foreground group-hover:text-primary" />
                   </Link>
                 </div>
               </div>
@@ -442,7 +488,7 @@ function BookingsDashboard() {
                     {callVolumeType === "bookable" ? "bookable calls" : "calls"}
                   </span>
                   {callsDiff !== null && (
-                    <span className={`text-sm flex items-center gap-1 ${callsDiff >= 0 ? "text-primary" : "text-destructive"}`}>
+                    <span className={`text-sm flex items-center gap-1 ${callsDiff >= 0 ? "text-success" : "text-destructive"}`}>
                       {callsDiff >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
                       {Math.abs(callsDiff).toFixed(1)}%
                     </span>
@@ -474,19 +520,20 @@ function BookingsDashboard() {
               <CardContent className="p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                   <div>
-                    <h3 className="text-lg font-semibold text-card-foreground">Conversion Rate</h3>
-                    <p className="text-xs text-muted-foreground">Booking success metrics</p>
+                    <h3 className="flex items-center gap-2 text-lg font-bold text-card-foreground">
+                      <ChartNoAxesColumn className="size-4 text-primary" /> Conversion Rate
+                    </h3>
+                    <p className="text-xs text-muted-foreground">Share of bookable calls that led to a booking</p>
                   </div>
-                  <ChevronRight className="size-8 rounded-full border border-border p-1.5 text-muted-foreground group-hover:border-primary/30 group-hover:text-primary transition-colors" />
+                  <ArrowUpRight className="size-5 text-muted-foreground group-hover:text-primary" />
                 </div>
 
                 <div className="flex items-baseline gap-2 mb-4">
                   <span className="metric-value text-4xl font-semibold text-card-foreground">
                     {primary.loading ? "..." : formatPercent(avgRate)}
                   </span>
-                  <span className="text-sm text-muted-foreground">avg rate</span>
                   {rateDiff !== null && (
-                    <span className={`text-sm flex items-center gap-1 ${rateDiff >= 0 ? "text-primary" : "text-destructive"}`}>
+                    <span className={`text-sm flex items-center gap-1 ${rateDiff >= 0 ? "text-success" : "text-destructive"}`}>
                       {rateDiff >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
                       {Math.abs(rateDiff).toFixed(1)}pp
                     </span>
@@ -496,24 +543,24 @@ function BookingsDashboard() {
                 {/* Comparison bars */}
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground w-16">Booked</span>
-                    <div className="flex-1 bg-muted rounded-full h-3">
+                    <span className="text-sm text-muted-foreground w-20">Booked</span>
+                    <div className="flex-1 bg-muted rounded-full h-2">
                       <div
-                        className="bg-primary h-3 rounded-full transition-all"
+                        className="bg-success h-2 rounded-full transition-[width]"
                         style={{ width: `${avgRate ?? 0}%` }}
                       />
                     </div>
-                    <span className="text-xs font-medium w-12 text-right">{formatNumber(booked)}</span>
+                    <span className="text-sm font-bold w-12 text-right">{formatNumber(booked)}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground w-16">Not Booked</span>
-                    <div className="flex-1 bg-muted rounded-full h-3">
+                    <span className="text-sm text-muted-foreground w-20">Not Booked</span>
+                    <div className="flex-1 bg-muted rounded-full h-2">
                       <div
-                        className="bg-destructive h-3 rounded-full transition-all"
+                        className="bg-slate-400 h-2 rounded-full transition-[width]"
                         style={{ width: `${avgRate === undefined ? 0 : 100 - avgRate}%` }}
                       />
                     </div>
-                    <span className="text-xs font-medium w-12 text-right">{formatNumber(notBookedCalls)}</span>
+                    <span className="text-sm font-bold w-12 text-right">{formatNumber(notBookedCalls)}</span>
                   </div>
                 </div>
               </CardContent>
@@ -526,10 +573,12 @@ function BookingsDashboard() {
               <CardContent className="p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                   <div>
-                    <h3 className="text-lg font-semibold text-card-foreground">Not Booked Reasons</h3>
+                    <h3 className="flex items-center gap-2 text-lg font-bold text-card-foreground">
+                      <CircleSlash className="size-4 text-primary" /> Not Booked Reasons
+                    </h3>
                     <p className="text-xs text-muted-foreground">Why guests did not book</p>
                   </div>
-                  <ChevronRight className="size-8 rounded-full border border-border p-1.5 text-muted-foreground group-hover:border-primary/30 group-hover:text-primary transition-colors" />
+                  <ArrowUpRight className="size-5 text-muted-foreground group-hover:text-primary" />
                 </div>
 
                 <div className="flex items-baseline gap-2 mb-4">
@@ -547,14 +596,14 @@ function BookingsDashboard() {
                       return (
                         <div key={reason.category} className="flex items-center gap-2">
                           <div className={`w-2 h-2 rounded-full ${color}`} />
-                          <span className="text-xs text-muted-foreground flex-1">{reason.category}</span>
-                          <div className="w-20 bg-muted rounded-full h-2">
+                          <span className="min-w-0 flex-1 break-words text-sm text-muted-foreground">{reason.category}</span>
+                          <div className="w-2/5 bg-muted rounded-full h-2">
                             <div
                               className={`${color} h-2 rounded-full`}
                               style={{ width: `${reason.percentage}%` }}
                             />
                           </div>
-                          <span className="text-xs font-medium w-8 text-right">{formatPercent(reason.percentage)}</span>
+                          <span className="text-xs font-semibold w-12 text-right">{formatPercent(reason.percentage)}</span>
                         </div>
                       )
                     })}
@@ -568,58 +617,15 @@ function BookingsDashboard() {
             </Card>
           </Link>
 
-          {/* Projected Revenue Section */}
-          <Link href="/reporting/revenue" className="block">
-            <Card className="metric-card border-border hover:border-primary/35 hover:shadow-md transition-[border-color,box-shadow] duration-200 cursor-pointer group h-full py-0">
-              <CardContent className="p-6">
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                  <div>
-                    <h3 className="text-lg font-semibold text-card-foreground">Projected Revenue</h3>
-                    <p className="text-xs text-muted-foreground">Projected room revenue from bookings</p>
-                  </div>
-                  <ChevronRight className="size-8 rounded-full border border-border p-1.5 text-muted-foreground group-hover:border-primary/30 group-hover:text-primary transition-colors" />
-                </div>
-
-                <div className="flex items-baseline gap-2 mb-4">
-                  <span className="metric-value text-4xl font-semibold text-card-foreground">
-                    {primary.loading ? "..." : formatMoney(revenueCents, currency)}
-                  </span>
-                  <span className="text-sm text-muted-foreground">total revenue</span>
-                  {revenueDiff !== null && (
-                    <span className={`text-sm flex items-center gap-1 ${revenueDiff >= 0 ? "text-primary" : "text-destructive"}`}>
-                      {revenueDiff >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                      {Math.abs(revenueDiff).toFixed(1)}%
-                    </span>
-                  )}
-                </div>
-
-                {/* ADR */}
-                <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/40 px-4 py-3">
-                  <div className="w-10 h-10 rounded-xl bg-accent flex items-center justify-center">
-                    <DollarSign className="w-4 h-4 text-primary" />
-                  </div>
-                  <div>
-                    <p className="text-xl font-semibold text-card-foreground leading-tight">
-                      {primary.loading ? "..." : formatMoney(adrCents, currency)}
-                    </p>
-                    <p className="text-xs text-muted-foreground">ADR · average daily rate</p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </Link>
         </div>
-        <section aria-label="Workspace shortcuts" className="mt-7 flex flex-col gap-6 rounded-2xl bg-[#0e0e10] p-6 text-[#f7f6f2] lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#f69468]">From insight to action</p>
-            <h2 className="text-lg font-bold tracking-tight">Make every conversation count.</h2>
-            <p className="mt-1 text-sm text-[#b6b4ae]">Explore the calls behind your numbers, or fine-tune what your agent knows.</p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <Link href="/call-log" className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2.5 text-xs font-bold text-[#0e0e10] hover:bg-[#fdeee4]"><PhoneCall className="size-3.5" /> View call log <ArrowUpRight className="size-3.5" /></Link>
-            <Link href="/knowledge-base" className="inline-flex items-center gap-2 rounded-full border border-white/25 px-4 py-2.5 text-xs font-bold hover:bg-white/10"><BookOpen className="size-3.5" /> Knowledge base</Link>
-          </div>
-        </section>
+        <nav aria-label="Workspace shortcuts" className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm font-semibold">
+          <Link href="/call-log" className="inline-flex items-center gap-2 hover:text-primary">
+            <PhoneCall size={16} /> View call log <ArrowUpRight size={15} />
+          </Link>
+          <Link href="/knowledge-base" className="inline-flex items-center gap-2 hover:text-primary">
+            <BookOpen size={16} /> Knowledge base <ArrowUpRight size={15} />
+          </Link>
+        </nav>
       </main>
     </div>
   )
