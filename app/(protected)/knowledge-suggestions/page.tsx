@@ -41,10 +41,12 @@ import { kbSuggestionCountsKey, knowledgeBaseHref } from "@/lib/kb-suggestions"
 // "confirm" — things the agent told callers the hotel does not have, while the
 // knowledge base says nothing either way. They share the open list's request
 // and are split from the open gaps here.
-type SuggestionTab = KbSuggestionStatus | "confirm"
+type SuggestionTab = KbSuggestionStatus | "confirm" | "verify" | "incorrect"
 
 const STATUS_TABS: { value: SuggestionTab; label: string }[] = [
-  { value: "open", label: "Open" },
+  { value: "open", label: "Missing info" },
+  { value: "verify", label: "Verify answers" },
+  { value: "incorrect", label: "Answer issues" },
   { value: "confirm", label: "Please confirm" },
   { value: "resolved", label: "Resolved" },
   { value: "confirmed_absent", label: "Not offered" },
@@ -70,6 +72,8 @@ function compareSuggestions(sort: SuggestionSort) {
 const EMPTY_MESSAGES: Record<SuggestionTab, string> = {
   open:
     "No suggestions right now. As calls come in, questions your agent couldn't answer show up here, with what to add to your knowledge base so it can answer them next time.",
+  verify: "No unsupported answers to verify.",
+  incorrect: "No answers flagged for conflicting with or missing documented information.",
   confirm:
     "Nothing to confirm. When a caller asks about something your knowledge base doesn't mention and your agent says you don't have it, it shows up here so you can tell us whether that's right.",
   resolved: "Nothing has been marked as done yet.",
@@ -85,7 +89,7 @@ const ACTION_TOASTS: Record<KbSuggestionStatus, string> = {
 }
 
 function statusOfTab(tab: SuggestionTab): KbSuggestionStatus {
-  return tab === "confirm" ? "open" : tab
+  return tab === "confirm" || tab === "verify" || tab === "incorrect" ? "open" : tab
 }
 
 const OCCURRENCES_PER_PAGE = 10
@@ -125,6 +129,7 @@ function KnowledgeSuggestionsPageInner() {
   const { data, isLoading, error, mutate } = useSWR(
     hotelId ? listKey(hotelId, status) : null,
     ([, hid, st]) => fetchKbSuggestions({ hotel_id: hid, status: st }),
+    { refreshInterval: 30000 },
   )
 
   const [refreshing, setRefreshing] = useState(false)
@@ -147,7 +152,7 @@ function KnowledgeSuggestionsPageInner() {
       await mutate(
         (current) =>
           current
-            ? { items: current.items.filter((s) => s.id !== suggestion.id), counts }
+            ? { ...current, items: current.items.filter((s) => s.id !== suggestion.id), counts }
             : current,
         { revalidate: false },
       )
@@ -164,11 +169,16 @@ function KnowledgeSuggestionsPageInner() {
   }
 
   const hotelName = hotels.find((h) => h.hotel_id === hotelId)?.display_name ?? null
-  const counts = data?.counts
-  // The two open tabs share one list, split by kind.
+  const counts = data && {
+    ...data.counts,
+    open: Math.max(0, data.counts.open - (data.verify ?? 0) - (data.incorrect ?? 0)),
+    verify: data.verify ?? 0,
+    incorrect: data.incorrect ?? 0,
+  }
+  const activity = data?.activity
   const items = (data?.items ?? [])
     .filter(
-      (s) => status !== "open" || (tab === "confirm" ? s.kind === "confirm" : s.kind !== "confirm"),
+      (s) => status !== "open" || s.kind === (tab === "open" ? "gap" : tab),
     )
     .sort(compareSuggestions(sort))
 
@@ -178,12 +188,17 @@ function KnowledgeSuggestionsPageInner() {
   const [highlightedId, setHighlightedId] = useState<string | null>(null)
   useEffect(() => {
     const id = linkedId.current
+    const linked = id && data?.items.find((item) => item.id === id)
+    if (linked && linked.status === "open" && linked.kind !== "gap" && tab !== linked.kind) {
+      setTab(linked.kind)
+      return
+    }
     const card = id ? document.getElementById(`suggestion-${id}`) : null
     if (!card) return
     linkedId.current = null
     card.scrollIntoView({ block: "start" })
     setHighlightedId(id)
-  }, [data])
+  }, [data, tab])
 
   return (
     <div className="flex min-h-screen bg-background">
@@ -194,7 +209,7 @@ function KnowledgeSuggestionsPageInner() {
           <div>
             <h2 className="text-2xl font-semibold text-foreground">Knowledge Base Suggestions</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Questions your agent couldn&apos;t answer on calls, and what to add so it can.
+              Review missing hotel information and answers that need a closer look.
               {hotelName ? <span> · {hotelName}</span> : null}
             </p>
           </div>
@@ -218,14 +233,25 @@ function KnowledgeSuggestionsPageInner() {
 
         {hotelId ? (
           <>
+            {activity && (
+              <div className="mb-5 flex flex-wrap gap-x-4 gap-y-1 rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
+                <span className="font-medium text-foreground">Last 24 hours</span>
+                <span>{activity.calls} calls analyzed</span>
+                <span>{activity.checked} questions checked</span>
+                <span>{activity.pending} pending</span>
+                {activity.failed > 0 && (
+                  <span className="font-medium text-warning">{activity.failed} incomplete after errors</span>
+                )}
+              </div>
+            )}
             <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
               <Tabs
                 value={tab}
                 onValueChange={(value) => setTab(value as SuggestionTab)}
               >
-                <TabsList>
+                <TabsList className="h-auto flex-wrap justify-start">
                   {STATUS_TABS.map((tab) => (
-                    <TabsTrigger key={tab.value} value={tab.value} className="px-4">
+                    <TabsTrigger key={tab.value} value={tab.value} className="px-3">
                       {tab.label}
                       {counts ? (
                         <span className="ml-1 text-xs text-muted-foreground">
@@ -350,6 +376,23 @@ function SuggestionCard({
           </div>
         ) : null}
 
+        {(suggestion.agent_answer || suggestion.kb_evidence) && (
+          <dl className="mt-4 grid gap-2 rounded-lg bg-muted/40 p-3 text-sm sm:grid-cols-[9rem_1fr]">
+            {suggestion.agent_answer && (
+              <>
+                <dt className="text-muted-foreground">Agent said</dt>
+                <dd className="break-words">“{suggestion.agent_answer}”</dd>
+              </>
+            )}
+            {suggestion.kb_evidence && (
+              <>
+                <dt className="text-muted-foreground">KB evidence</dt>
+                <dd className="break-words">“{suggestion.kb_evidence}”</dd>
+              </>
+            )}
+          </dl>
+        )}
+
         {confirming ? (
           <p className="mt-4 text-sm text-card-foreground">
             Your knowledge base doesn&apos;t mention this, so your agent told{" "}
@@ -359,9 +402,9 @@ function SuggestionCard({
         ) : null}
 
         <dl className={`mt-4 grid gap-3 text-sm sm:grid-cols-[9rem_1fr] ${confirming ? "hidden" : ""}`}>
-          <dt className="text-muted-foreground">What&apos;s missing</dt>
+          <dt className="text-muted-foreground">Review reason</dt>
           <dd className="text-card-foreground">{suggestion.missing_info}</dd>
-          <dt className="text-muted-foreground">What to add</dt>
+          <dt className="text-muted-foreground">Next step</dt>
           <dd className="text-card-foreground">{suggestion.guidance}</dd>
           <dt className="text-muted-foreground">Suggested section</dt>
           <dd className="text-card-foreground">
@@ -409,7 +452,7 @@ function SuggestionCard({
               <Button asChild size="sm">
                 <Link href={knowledgeBaseHref(suggestion.suggested_section)}>
                   <BookOpenCheck />
-                  Add to knowledge base
+                  {suggestion.kind === "incorrect" ? "Review knowledge base" : "Add to knowledge base"}
                 </Link>
               </Button>
               <Button
