@@ -1258,8 +1258,9 @@ export type HotelOperatorUpdate = {
   preferred_rate_code?: string | null
   max_call_minutes?: number | null
   // Full RFC 5322 sender ("Name <addr@domain>" or bare address). The settings
-  // page composes this from the Sender Name + Email Address fields. Operator-
-  // editable on the backend (PUT), not a platform-settings field.
+  // page composes this from the Sender Name + Email Address fields. The
+  // backend 422s an operator PUT that changes either sender; only platform
+  // admins send them.
   email_from?: string | null
   sales_email_from?: string | null
   // Replaces the whole list. Normalized server-side (trimmed, blanks dropped,
