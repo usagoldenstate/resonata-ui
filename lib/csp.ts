@@ -83,9 +83,11 @@ export function buildCsp(nonce: string): string {
     // Next.js and next/font inject inline <style>; nonce-ing styles isn't
     // worth the churn — inline CSS is a far weaker attack channel than JS.
     "style-src 'self' 'unsafe-inline'",
-    // Deliberately permissive: demo-hotel room image_urls are arbitrary
-    // operator-supplied hosts, and Clerk avatars come from img.clerk.com.
-    "img-src 'self' https: data: blob:",
+    // Own assets (brand logo), inline data:/blob: images, and Clerk's image
+    // CDN (avatars, social-provider logos). No arbitrary https: — an image
+    // URL written by the chat model must not be loadable (data exfiltration).
+    // Room image_urls are typed but never rendered in this app.
+    `img-src ${["'self'", "data:", "blob:", "https://img.clerk.com", clerkOrigin].filter(Boolean).join(" ")}`,
     "font-src 'self' data:", // Geist is self-hosted by next/font at build time
     "media-src 'self' blob:", // call-recording playback via Blob object URLs
     "worker-src 'self' blob:", // Clerk

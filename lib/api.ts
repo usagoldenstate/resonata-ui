@@ -1258,8 +1258,9 @@ export type HotelOperatorUpdate = {
   preferred_rate_code?: string | null
   max_call_minutes?: number | null
   // Full RFC 5322 sender ("Name <addr@domain>" or bare address). The settings
-  // page composes this from the Sender Name + Email Address fields. Operator-
-  // editable on the backend (PUT), not a platform-settings field.
+  // page composes this from the Sender Name + Email Address fields. The
+  // backend 422s an operator PUT that changes either sender; only platform
+  // admins send them.
   email_from?: string | null
   sales_email_from?: string | null
   // Replaces the whole list. Normalized server-side (trimmed, blanks dropped,
@@ -2087,9 +2088,9 @@ export type KbSuggestionStatus = "open" | "resolved" | "dismissed" | "confirmed_
 // "gap": the agent could not answer. "confirm": the agent told the caller the
 // hotel does not have it while the knowledge base says nothing either way, so
 // the hotel is asked to confirm.
-export type KbSuggestionKind = "gap" | "confirm"
+export type KbSuggestionKind = "gap" | "confirm" | "verify" | "incorrect"
 
-// `open` counts open gaps only (the sidebar badge); open "please confirm"
+// `open` counts gaps, verification and incorrect answers (the sidebar badge); open "please confirm"
 // items are counted apart in `confirm`.
 export type KbSuggestionCounts = Record<KbSuggestionStatus, number> & { confirm: number }
 
@@ -2101,6 +2102,8 @@ export type KbSuggestion = {
   suggested_section: string | null // KB editor section id
   suggested_section_title: string | null
   status: KbSuggestionStatus
+  agent_answer: string | null
+  kb_evidence: string | null
   kind: KbSuggestionKind
   occurrence_count: number // calls on which a guest asked this
   // Calls transferred to staff BECAUSE of this question.
@@ -2115,6 +2118,9 @@ export type KbSuggestion = {
 // Every suggestion of one status, ordered by transferred calls, then calls,
 // then recency. `counts` covers all three statuses.
 export type KbSuggestionListResponse = {
+  activity: { calls: number; checked: number; pending: number; failed: number }
+  verify: number
+  incorrect: number
   items: KbSuggestion[]
   counts: KbSuggestionCounts
 }

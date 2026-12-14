@@ -23,6 +23,18 @@ function withCitationLinks(text: string): string {
   )
 }
 
+// The model's markdown is untrusted (a caller can plant instructions in a
+// transcript). Only links of the exact shape withCitationLinks builds are kept
+// (same id charset as CITATION_RE, which encodeURIComponent leaves as is);
+// every other URL (external links, images, javascript:, protocol-relative,
+// other in-app paths like /call-logout or /call-log/../settings) loses its
+// href and renders as plain text.
+const CITATION_HREF_RE = /^\/call-log\?q=[A-Za-z0-9._-]+$/
+
+export function chatUrlTransform(url: string): string {
+  return CITATION_HREF_RE.test(url) ? url : ""
+}
+
 function ScanProgress({ scanned, total, matched }: { scanned: number; total: number; matched: number }) {
   const pct = total > 0 ? Math.round((scanned / total) * 100) : 0
   const running = scanned < total
@@ -68,7 +80,10 @@ export function ChatMessage({ turn }: { turn: ChatTurn }) {
                 elements explicitly via the components map. */}
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
+              urlTransform={chatUrlTransform}
               components={{
+                // Never load model-written images: the URL can carry data out.
+                img: () => null,
                 p: ({ children }) => <p className="my-2">{children}</p>,
                 ul: ({ children }) => <ul className="my-2 list-disc pl-5 space-y-1">{children}</ul>,
                 ol: ({ children }) => <ol className="my-2 list-decimal pl-5 space-y-1">{children}</ol>,
@@ -90,10 +105,11 @@ export function ChatMessage({ turn }: { turn: ChatTurn }) {
                 ),
                 td: ({ children }) => <td className="border-b border-border/50 px-2 py-1.5">{children}</td>,
                 a: ({ href, children }) => {
-                  const isCallLink = href?.startsWith("/call-log")
+                  if (!href) return <span>{children}</span>
+                  const isCallLink = href.startsWith("/call-log")
                   return (
                     <Link
-                      href={href ?? "#"}
+                      href={href}
                       className={cn(
                         "text-brand-insights underline underline-offset-2",
                         isCallLink &&

@@ -1675,7 +1675,7 @@ function CallLogPageInner() {
                   <th className="p-4 font-medium">Duration</th>
                   <th className="p-4 font-medium">Outcome</th>
                   <th className="p-4 font-medium">Department</th>
-                  <th className="p-4 font-medium">{reasonHeader}</th>
+                  {!salesOnly && <th className="p-4 font-medium">{reasonHeader}</th>}
                   <th className="p-4 font-medium">Notes</th>
                   {isPlatformAdmin && (
                     <th className="p-4 font-medium">
@@ -1778,17 +1778,19 @@ function CallLogPageInner() {
                             <span className="text-muted-foreground">—</span>
                           )}
                         </td>
-                        <td className="p-4">
-                          {call.analytics?.call_reason ? (
-                            <CallReasonsCell reasons={callReasonsOf(call)} />
-                          ) : call.analytics?.not_booked_reason_category ? (
-                            <span className="rounded bg-muted px-2 py-1 text-xs text-muted-foreground">
-                              {call.analytics.not_booked_reason_category}
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground">—</span>
-                          )}
-                        </td>
+                        {!salesOnly && (
+                          <td className="p-4">
+                            {call.analytics?.call_reason ? (
+                              <CallReasonsCell reasons={callReasonsOf(call)} />
+                            ) : call.analytics?.not_booked_reason_category ? (
+                              <span className="rounded bg-muted px-2 py-1 text-xs text-muted-foreground">
+                                {call.analytics.not_booked_reason_category}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </td>
+                        )}
                         <td className="p-4 text-muted-foreground max-w-xs">
                           <p className="truncate">
                             {call.summary ? <Highlighted text={call.summary} term={highlightTerm} /> : "—"}
@@ -1824,7 +1826,7 @@ function CallLogPageInner() {
                       </tr>
                       {expandedRow === call.id && (
                         <tr key={`${call.id}-transcript`} className="bg-muted/20">
-                          <td colSpan={(isPlatformAdmin ? 9 : 8) + (portfolio ? 1 : 0) + (bothLines ? 1 : 0)} className="p-0">
+                          <td colSpan={(isPlatformAdmin ? 9 : 8) + (portfolio ? 1 : 0) + (bothLines ? 1 : 0) - (salesOnly ? 1 : 0)} className="p-0">
                             <div className="p-6 border-b border-border">
                               {transcript?.hasRecording && (
                                 <div className="mb-6">

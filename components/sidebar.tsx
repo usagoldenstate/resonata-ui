@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { useClerk } from "@clerk/nextjs"
 import useSWR from "swr"
 import {
@@ -23,9 +23,9 @@ import {
   FlaskConical,
   LogOut,
   Menu,
+  Search,
 } from "lucide-react"
 
-import { cn } from "@/lib/utils"
 import { fetchKbSuggestionCounts } from "@/lib/api"
 import { KB_SUGGESTIONS_ROUTE, kbSuggestionCountsKey } from "@/lib/kb-suggestions"
 import { useCurrentUser } from "@/lib/current-user-context"
@@ -39,25 +39,23 @@ import { Button } from "@/components/ui/button"
 import { OptionSelect } from "@/components/ui/option-select"
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 
-type Accent = "insights" | "agent"
-
 // `badge` names a live count shown next to the label (resolved per render).
 type NavItem = { label: string; href: string; icon: ReactNode; visible: boolean; badge?: "kbSuggestions" }
-type NavSection = { label: string; accent: Accent; items: NavItem[] }
+type NavSection = { label: string; items: NavItem[] }
 
-// Everything reporting-flavored — the dashboard, call log, per-metric reports,
-// and FAQ analytics — lives under Insights. Everything that shapes how the
-// voice agent behaves lives under Agent. Each section carries its own accent
-// so color signals which part of the product you're in.
 const sections: NavSection[] = [
   {
-    label: "Insights",
-    accent: "insights",
+    label: "Workspace",
     items: [
       { label: "Dashboard", href: "/", icon: <LayoutDashboard className="w-4 h-4" />, visible: featureFlags.showDashboard },
-      { label: "Ask Insights", href: "/reporting/chat", icon: <MessageSquareText className="w-4 h-4" />, visible: featureFlags.showReporting && featureFlags.showReportingChat },
       { label: "Call Log", href: "/call-log", icon: <PhoneCall className="w-4 h-4" />, visible: true },
       { label: "Sales Inquiries", href: "/sales-inquiries", icon: <Inbox className="w-4 h-4" />, visible: true },
+    ],
+  },
+  {
+    label: "Reports",
+    items: [
+      { label: "Ask Insights", href: "/reporting/chat", icon: <MessageSquareText className="w-4 h-4" />, visible: featureFlags.showReporting && featureFlags.showReportingChat },
       { label: "Call Metrics", href: "/reporting/call-metrics", icon: <BarChart3 className="w-4 h-4" />, visible: featureFlags.showReporting },
       { label: "Not Booked Reasons", href: "/reporting/not-booked", icon: <CircleSlash className="w-4 h-4" />, visible: featureFlags.showReporting },
       { label: "Revenue", href: "/reporting/revenue", icon: <DollarSign className="w-4 h-4" />, visible: featureFlags.showReporting },
@@ -66,7 +64,6 @@ const sections: NavSection[] = [
   },
   {
     label: "Agent",
-    accent: "agent",
     items: [
       { label: "Knowledge Base", href: "/knowledge-base", icon: <Building2 className="w-4 h-4" />, visible: true },
       { label: "KB Suggestions", href: KB_SUGGESTIONS_ROUTE, icon: <Lightbulb className="w-4 h-4" />, visible: true, badge: "kbSuggestions" },
@@ -76,27 +73,15 @@ const sections: NavSection[] = [
   },
 ]
 
-// Full, static class strings per accent so Tailwind's JIT sees them. Do not
-// build these by interpolation — `bg-brand-${accent}/10` would be purged.
-const ACCENT: Record<Accent, { label: string; activeText: string; activeBg: string; rail: string; icon: string }> = {
-  insights: {
-    label: "text-brand-insights",
-    activeText: "text-brand-insights",
-    activeBg: "bg-brand-insights/10",
-    rail: "bg-brand-insights",
-    icon: "text-brand-insights",
-  },
-  agent: {
-    label: "text-brand-agent",
-    activeText: "text-brand-agent",
-    activeBg: "bg-brand-agent/10",
-    rail: "bg-brand-agent",
-    icon: "text-brand-agent",
-  },
+function matchesPage(pathname: string, href: string) {
+  return pathname === href || pathname.startsWith(href + "/")
+    || (href === "/reporting/call-metrics" && pathname === "/reporting/call-volume")
 }
 
 export function Sidebar() {
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [query, setQuery] = useState("")
+  const router = useRouter()
   const pathname = usePathname()
   const { hotels, organizations, scope, setScope, loading, accessState, scopeLines, hotelId } = useHotel()
   // Items tied to one product line show only when the scope has that line
@@ -120,32 +105,52 @@ export function Sidebar() {
   const independentHotels = hotels.filter((h) => !h.organization_id)
   const { isPlatformAdmin } = useCurrentUser()
   const { signOut } = useClerk()
-  const currentPageLabel = sections.flatMap(section => section.items).find(item => item.href === pathname)?.label
-    ?? ({ "/settings": "Settings", "/demo-hotels": "Demo Hotels", "/dev-pages": "Dev Pages" }[pathname])
-    ?? "Workspace"
+  const groups: NavSection[] = [
+    ...sections,
+    {
+      label: "Manage",
+      items: [
+        { label: "Settings", href: "/settings", icon: <Settings size={16} />, visible: true },
+        { label: "Demo Hotels", href: "/demo-hotels", icon: <FlaskConical size={16} />, visible: isPlatformAdmin },
+        { label: "Dev Pages", href: "/dev-pages", icon: <Wrench size={16} />, visible: isPlatformAdmin },
+      ],
+    },
+  ]
+  const available = groups.map(({ label, items }) => ({
+    label,
+    items: items.filter(item => item.visible && lineVisible(item.href)),
+  }))
+  const pages = available.flatMap(section => section.items)
+  const currentPageLabel = pages.find(item => matchesPage(pathname, item.href))?.label ?? "Workspace"
+  const filter = query.trim().toLowerCase()
+  const results = available.map(({ label, items }) => ({
+    label,
+    items: items.filter(item => (label + " " + item.label).toLowerCase().includes(filter)),
+  })).filter(section => section.items.length)
 
   // Block in-app navigation when the current page reports unsaved edits.
   // Used on every <Link> click and the hotel select change handler.
-  const guardedNav = (e: React.MouseEvent) => {
-    if (!confirmDiscardUnsaved()) {
-      e.preventDefault()
-    } else {
-      setMobileOpen(false)
-    }
+  const prepareNavigation = () => {
+    if (!confirmDiscardUnsaved()) return false
+    setQuery("")
+    setMobileOpen(false)
+    return true
+  }
+  const guardedNav = (event: React.MouseEvent) => {
+    if (!prepareNavigation()) event.preventDefault()
   }
 
   const navigation = (hotelSelectId: string) => (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="px-6 pb-7 pt-8">
-        <Link href={sections[0].items.find(item => item.visible && lineVisible(item.href))?.href ?? "/knowledge-base"} onClick={guardedNav} aria-label="Resonata home" className="inline-flex">
+      <div className="px-6 py-5">
+        <Link href={pages[0]?.href ?? "/knowledge-base"} onClick={guardedNav} aria-label="Resonata home" className="inline-flex">
           <BrandLogo />
         </Link>
-        <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">Your hospitality workspace</p>
       </div>
 
-      <div className="mx-4 mb-7 rounded-xl border border-sidebar-border bg-card p-3 shadow-xs">
-        <label htmlFor={hotelSelectId} className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-          <Building2 className="size-3" aria-hidden="true" /> Property or portfolio
+      <div className="mx-4 mb-3 rounded-lg bg-muted/80 px-3 pt-2.5 pb-1">
+        <label htmlFor={hotelSelectId} className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+          <Building2 className="size-3" aria-hidden="true" /> {scope?.kind === "org" ? "Portfolio" : "Property"}
         </label>
         {loading ? (
           <div className="text-xs text-muted-foreground">Loading…</div>
@@ -167,7 +172,7 @@ export function Sidebar() {
               const id = next.slice(sep + 1)
               setScope(kind === "org" ? { kind: "org", organizationId: id } : { kind: "hotel", hotelId: id })
             }}
-            className="h-auto rounded-lg border-0 bg-muted/60 px-2.5 py-2 text-[13px] font-semibold shadow-none hover:bg-muted"
+            className="data-[size=default]:h-8 border-0 bg-transparent px-0 text-[13px] font-bold shadow-none hover:text-primary"
             groups={organizations.map((group) => ({
               label: group.display_name,
               options: [
@@ -184,115 +189,57 @@ export function Sidebar() {
         )}
       </div>
 
-      <nav aria-label="Main navigation" className="flex-1 px-4 pb-2 overflow-y-auto">
-        {sections.map((section) => {
-          const items = section.items.filter((item) => item.visible && lineVisible(item.href))
-          if (items.length === 0) return null
-          const accent = ACCENT[section.accent]
-          return (
-            <div key={section.label} className="mb-6">
-              <div
-                className={cn(
-                  "px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.16em]",
-                  accent.label,
-                )}
-              >
-                {section.label}
-              </div>
-              <ul className="space-y-1">
-                {items.map((item) => {
-                  const isActive = pathname === item.href
-                  return (
-                    <li key={item.href}>
-                      <Link
-                        href={item.href}
-                        aria-current={isActive ? "page" : undefined}
-                        onClick={guardedNav}
-                        className={cn(
-                          "app-nav-link relative w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] transition-colors",
-                          isActive
-                            ? cn(accent.activeBg, accent.activeText, "font-bold")
-                            : "text-muted-foreground hover:text-sidebar-foreground hover:bg-muted/70",
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            "shrink-0",
-                            isActive ? accent.icon : "text-muted-foreground",
-                          )}
-                        >
-                          {item.icon}
-                        </span>
-                        <span className="flex-1 truncate">{item.label}</span>
-                        {badgeCount(item.badge) > 0 ? (
-                          <span
-                            className={cn(
-                              "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none",
-                              accent.activeBg,
-                              accent.activeText,
-                            )}
-                            aria-label={`${badgeCount(item.badge)} open`}
-                          >
-                            {badgeCount(item.badge)}
-                          </span>
-                        ) : null}
-                      </Link>
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-          )
-        })}
+      <label className="mx-4 mb-4 flex items-center gap-2 rounded-lg border bg-card px-3 text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
+        <Search size={15} aria-hidden />
+        <input
+          type="search"
+          aria-label="Find a page"
+          placeholder="Find a page"
+          value={query}
+          onChange={event => setQuery(event.target.value)}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return
+            const first = results[0]?.items[0]
+            if (event.key === "Enter" && filter && first && prepareNavigation()) {
+              router.push(first.href)
+            }
+            if (event.key === "Escape") setQuery("")
+          }}
+          className="h-9 min-w-0 flex-1 bg-transparent text-base md:text-sm text-foreground outline-none placeholder:text-muted-foreground"
+        />
+      </label>
+      <nav aria-label="Main navigation" className="flex-1 overflow-y-auto px-3 pb-3">
+        {!results.length && <p role="status" className="px-3 text-sm text-muted-foreground">No matching pages</p>}
+        {results.map(section => (
+          <div key={section.label} className="mb-4 last:mb-0">
+            <h2 className="px-3 pb-1 text-[10px] font-extrabold uppercase tracking-[0.14em] text-muted-foreground">
+              {section.label}
+            </h2>
+            <ul className="space-y-0.5">
+              {section.items.map(item => (
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    aria-current={matchesPage(pathname, item.href) ? "page" : undefined}
+                    onClick={guardedNav}
+                    className="app-nav-link flex min-h-10 items-center gap-3 rounded-lg px-3 text-[13px] font-semibold text-sidebar-foreground hover:bg-muted md:min-h-9"
+                  >
+                    {item.icon}
+                    <span className="flex-1 truncate">{item.label}</span>
+                    {badgeCount(item.badge) > 0 && (
+                      <span className="rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground" aria-label={`${badgeCount(item.badge)} open`}>
+                        {badgeCount(item.badge)}
+                      </span>
+                    )}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </nav>
 
-      <div className="p-3 border-t border-sidebar-border space-y-0.5">
-        <Link
-          href="/settings"
-          aria-current={pathname === "/settings" ? "page" : undefined}
-          onClick={guardedNav}
-          className={cn(
-            "w-full flex items-center gap-2.5 px-4 py-2.5 rounded-xl text-[13px] transition-colors",
-            pathname === "/settings"
-              ? "bg-muted/60 text-sidebar-foreground font-medium"
-              : "text-muted-foreground hover:text-sidebar-foreground hover:bg-muted/70",
-          )}
-        >
-          <Settings className="w-4 h-4 shrink-0" />
-          Settings
-        </Link>
-        {isPlatformAdmin ? (
-          <Link
-            href="/demo-hotels"
-            aria-current={pathname === "/demo-hotels" ? "page" : undefined}
-            onClick={guardedNav}
-            className={cn(
-              "w-full flex items-center gap-2.5 px-4 py-2.5 rounded-xl text-[13px] transition-colors",
-              pathname === "/demo-hotels"
-                ? "bg-muted/60 text-sidebar-foreground font-medium"
-                : "text-muted-foreground hover:text-sidebar-foreground hover:bg-muted/70",
-            )}
-          >
-            <FlaskConical className="w-4 h-4 shrink-0" />
-            Demo Hotels
-          </Link>
-        ) : null}
-        {isPlatformAdmin ? (
-          <Link
-            href="/dev-pages"
-            aria-current={pathname === "/dev-pages" ? "page" : undefined}
-            onClick={guardedNav}
-            className={cn(
-              "w-full flex items-center gap-2.5 px-4 py-2.5 rounded-xl text-[13px] transition-colors",
-              pathname === "/dev-pages"
-                ? "bg-muted/60 text-sidebar-foreground font-medium"
-                : "text-muted-foreground hover:text-sidebar-foreground hover:bg-muted/70",
-            )}
-          >
-            <Wrench className="w-4 h-4 shrink-0" />
-            Dev Pages
-          </Link>
-        ) : null}
+      <div className="border-t border-sidebar-border p-3">
         <button
           type="button"
           onClick={async () => {
@@ -315,7 +262,7 @@ export function Sidebar() {
         {navigation("desktop-hotel")}
       </aside>
       <div className="fixed inset-x-0 top-0 z-40 flex h-16 items-center gap-3 border-b bg-sidebar px-4 md:hidden">
-        <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+        <Sheet open={mobileOpen} onOpenChange={open => { setMobileOpen(open); setQuery("") }}>
           <SheetTrigger asChild>
             <Button variant="outline" size="icon" aria-label="Open navigation"><Menu /></Button>
           </SheetTrigger>

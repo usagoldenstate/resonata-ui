@@ -379,9 +379,9 @@ export default function SettingsPage() {
       if (nextName && nextName !== detail.display_name)
         opBody.display_name = nextName
       if (timezone !== detail.timezone) opBody.timezone = timezone
-      // email_from is operator-editable on the backend (PUT), not a platform
-      // field. The UI still gates the inputs behind isPlatformAdmin, so only
-      // diff it when the admin can actually have changed it.
+      // email_from / sales_email_from: the backend rejects (422) an operator
+      // PUT that changes or clears either, so only platform admins ever put
+      // them in this body (the inputs are read-only for everyone else).
       if (isPlatformAdmin) {
         if (senderName.trim() && !email.trim()) {
           throw new Error(
@@ -877,6 +877,8 @@ export default function SettingsPage() {
                           <p className="text-[11px] text-muted-foreground">
                             Friendly name guests see on reservation-link and
                             card-hold emails.
+                            {!isPlatformAdmin &&
+                              " Only Resonata can change the sender address."}
                           </p>
                         </div>
                         <div className="space-y-2">

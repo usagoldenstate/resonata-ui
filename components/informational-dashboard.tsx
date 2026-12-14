@@ -71,10 +71,10 @@ export function InformationalDashboard() {
     <div className="min-h-screen bg-background flex">
       <Sidebar />
       <main className="app-content flex-1 p-8">
-        <div className="dashboard-intro flex flex-wrap items-start justify-between gap-4 mb-8">
+        <div className="dashboard-intro flex flex-wrap items-center justify-between gap-4 mb-6">
           <div>
-            <p className="app-eyebrow mb-3">Performance overview</p>
-            <h1 className="text-2xl font-semibold text-foreground">Your hotel, at a glance.</h1>
+            <p className="app-eyebrow mb-1">Dashboard</p>
+            <h1 className="text-2xl font-semibold text-foreground">Performance overview</h1>
             <div className="mt-1">
               <DateRangeFilter
                 variant="header"
@@ -104,7 +104,7 @@ export function InformationalDashboard() {
         ) : null}
 
         <TotalsRow data={data} range={range} />
-        <div className="dashboard-grid grid grid-cols-1 xl:grid-cols-2 gap-5">
+        <div className="dashboard-grid grid grid-cols-1 min-[1100px]:grid-cols-2 gap-4">
           <OutcomesCard data={data} range={range} />
           <ReasonsCard data={data} range={range} />
           <DepartmentsCard data={data} range={range} />

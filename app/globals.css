@@ -5,38 +5,38 @@
 
 :root {
   /* Resonata website palette. Action orange is deepened for readable white text. */
-  --background: #f7f6f2;
-  --foreground: #0e0e10;
+  --background: #f6f7f9;
+  --foreground: #19212d;
   --card: #ffffff;
-  --card-foreground: #0e0e10;
+  --card-foreground: #19212d;
   --popover: #ffffff;
-  --popover-foreground: #0e0e10;
+  --popover-foreground: #19212d;
   --primary: #c34a1a;
   --primary-foreground: #ffffff;
-  --secondary: #eeede8;
+  --secondary: #e9edf2;
   --secondary-foreground: #343438;
-  --muted: #f0efeb;
-  --muted-foreground: #64646d;
+  --muted: #eef1f5;
+  --muted-foreground: #606b7b;
   --accent: #fdeee4;
   --accent-foreground: #a13b16;
   --destructive: #b93838;
   --destructive-foreground: #ffffff;
-  --border: #e5e3dd;
-  --input: #d6d3cb;
+  --border: #dfe4eb;
+  --input: #cdd4de;
   --ring: #c34a1a;
   --chart-1: #e8622c;
   --chart-2: #b08a4e;
   --chart-3: #435e64;
   --chart-4: #a9b6b1;
   --chart-5: #8d7c97;
-  --radius: 0.875rem;
-  --sidebar: #fdfcf9;
-  --sidebar-foreground: #252527;
+  --radius: 0.75rem;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #414d5e;
   --sidebar-primary: #c34a1a;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #fdeee4;
   --sidebar-accent-foreground: #a13b16;
-  --sidebar-border: #e5e3dd;
+  --sidebar-border: #dfe4eb;
   --sidebar-ring: #c34a1a;
   --success: #35735b;
   --success-foreground: #ffffff;
@@ -51,15 +51,15 @@
 
 .dark {
   --background: #181817;
-  --foreground: #f7f6f2;
+  --foreground: #f6f7f9;
   --card: #222221;
-  --card-foreground: #f7f6f2;
+  --card-foreground: #f6f7f9;
   --popover: #222221;
-  --popover-foreground: #f7f6f2;
+  --popover-foreground: #f6f7f9;
   --primary: #f69468;
   --primary-foreground: #29140c;
   --secondary: #30302d;
-  --secondary-foreground: #f7f6f2;
+  --secondary-foreground: #f6f7f9;
   --muted: #2b2b28;
   --muted-foreground: #b6b4ae;
   --accent: #3f2b22;
@@ -70,7 +70,7 @@
   --input: #505049;
   --ring: #f69468;
   --sidebar: #1d1d1b;
-  --sidebar-foreground: #f7f6f2;
+  --sidebar-foreground: #f6f7f9;
   --sidebar-primary: #f69468;
   --sidebar-primary-foreground: #29140c;
   --sidebar-accent: #3f2b22;
@@ -152,32 +152,38 @@
 }
 
   .app-content { min-width: 0; }
-  .app-content.p-8 { padding: clamp(1.5rem, 3vw, 3rem); }
+  .app-content.p-8 { padding: clamp(1.25rem, 2.6vw, 2.75rem); }
   .app-content > :first-child h1,
   .app-content > :first-child h2 {
-    font-size: clamp(1.75rem, 2.4vw, 2.25rem);
+    font-size: clamp(1.6rem, 2.1vw, 2rem);
     font-weight: 800;
     letter-spacing: -0.045em;
     line-height: 1.2;
   }
-  .app-content > :first-child p { margin-top: 0.5rem; line-height: 1.65; }
+  .app-content > :first-child p { margin-top: 0.25rem; line-height: 1.5; }
   .app-content > header,
   .app-page-header { background: var(--background); }
   .app-page-header { padding: 2rem; }
   .app-eyebrow { color: var(--primary); font-size: 0.65rem; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; }
   .app-nav-link { transition: background-color 150ms ease, color 150ms ease; }
-  .app-nav-link[aria-current="page"] { background: var(--accent); color: var(--accent-foreground); }
+  .app-nav-link[aria-current="page"] { background: var(--accent); color: var(--accent-foreground); font-weight: 800; box-shadow: inset 3px 0 var(--brand); }
   .metric-card { background: var(--card); box-shadow: 0 2px 6px -4px rgb(14 14 16 / 0.1); }
   .metric-value { font-variant-numeric: tabular-nums; letter-spacing: -0.055em; }
-  .dashboard-intro { border-bottom: 1px solid var(--border); padding-bottom: 1.75rem; }
-  .dashboard-grid .metric-card { border-radius: 1.25rem; }
-  .dashboard-grid .metric-card [data-slot="card-content"] { padding: 1.75rem; }
-  .dashboard-grid .metric-value { font-size: clamp(2.25rem, 3.5vw, 3.25rem); font-weight: 750; }
+  .dashboard-intro { border-bottom: 1px solid var(--border); padding-bottom: 1.25rem; }
+  .dashboard-grid .metric-card { border-radius: 1rem; }
+  .dashboard-grid .metric-card [data-slot="card-content"] { padding: clamp(1.25rem, 1.8vw, 1.75rem); }
+  .dashboard-grid .metric-value { font-size: clamp(2rem, 3vw, 2.875rem); font-weight: 750; }
+  .dashboard-grid .metric-card .items-baseline { flex-wrap: wrap; }
+  .dashboard-grid .metric-value { overflow-wrap: anywhere; }
+  .dashboard-grid .revenue-tile {
+    background: linear-gradient(115deg, #162133 30%, #293345 75%, #583a35);
+    border-color: transparent;
+  }
   .dashboard-grid .metric-card h3 { font-size: 1rem; }
   .dashboard-grid .metric-card:hover { border-color: color-mix(in srgb, var(--brand) 50%, var(--border)); }
-  .brand-wordmark { height: auto; width: 160px; }
+  .brand-wordmark { height: auto; width: 144px; }
   .dark .brand-wordmark, .dark .brand-icon { filter: invert(1); }
-  .auth-brand-panel { background: #0e0e10; color: #f7f6f2; }
+  .auth-brand-panel { background: #19212d; color: #f6f7f9; }
   .auth-brand-panel .brand-wordmark { filter: invert(1); }
 
 @media (max-width: 767px) {
@@ -187,7 +193,6 @@
   .app-content > .p-8 { padding: 1rem; }
   .app-content > .flex:first-child { flex-wrap: wrap; gap: 1rem; }
   .dashboard-grid .metric-card [data-slot="card-content"] { padding: 1.25rem; }
-  .dashboard-grid .metric-card .items-baseline { flex-wrap: wrap; }
 }
 
 /* Property fields stack on smaller screens while section tabs scroll independently. */
