@@ -57,6 +57,9 @@ test('call citations still render as call-log links', () => {
 
 test('urlTransform allows only relative call-log links', () => {
   assert.equal(chatUrlTransform('/call-log?q=x'), '/call-log?q=x')
-  for (const u of ['https://a.example', '//a.example/call-log', 'javascript:alert(1)', '/other', 'data:text/html,x'])
+  for (const u of [
+    'https://a.example', '//a.example/call-log', 'javascript:alert(1)', '/other', 'data:text/html,x',
+    '/call-logout', '/call-log/../settings', '/call-log', '/call-log?q=', '/call-log?q=x&next=/settings',
+  ])
     assert.equal(chatUrlTransform(u), '')
 })

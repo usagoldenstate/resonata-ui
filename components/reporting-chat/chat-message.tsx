@@ -24,11 +24,15 @@ function withCitationLinks(text: string): string {
 }
 
 // The model's markdown is untrusted (a caller can plant instructions in a
-// transcript). Only the relative call-log citation links built above are kept;
-// every other URL (external links, images, javascript:, protocol-relative)
-// loses its href and renders as plain text.
+// transcript). Only links of the exact shape withCitationLinks builds are kept
+// (same id charset as CITATION_RE, which encodeURIComponent leaves as is);
+// every other URL (external links, images, javascript:, protocol-relative,
+// other in-app paths like /call-logout or /call-log/../settings) loses its
+// href and renders as plain text.
+const CITATION_HREF_RE = /^\/call-log\?q=[A-Za-z0-9._-]+$/
+
 export function chatUrlTransform(url: string): string {
-  return url.startsWith("/call-log") && !url.startsWith("//") ? url : ""
+  return CITATION_HREF_RE.test(url) ? url : ""
 }
 
 function ScanProgress({ scanned, total, matched }: { scanned: number; total: number; matched: number }) {
