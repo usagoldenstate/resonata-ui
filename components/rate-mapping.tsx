@@ -645,6 +645,7 @@ function Editor({
                 className="space-y-4 px-5 pb-6"
                 onSubmit={(e) => {
                   e.preventDefault()
+                  setNotice("")
                   setChanges({ ...changes, [draft.code]: draft })
                   setDraft(null)
                 }}
