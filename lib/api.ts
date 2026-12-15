@@ -1612,6 +1612,8 @@ export type CloudbedsSourceCatalogItem = {
 }
 
 export type CloudbedsCancellationConfig = {
+  phone_cancellation: boolean
+  policy_details: string
   allowed_sources: { id: string; name: string }[]
   allowed_rate_ids: string[]
   free_until_days_before_arrival: number
@@ -1624,9 +1626,15 @@ export type CloudbedsCancellationSetup = {
   ready: boolean
   validation_errors: string[]
   catalogs: { sources: CloudbedsSourceCatalogItem[] }
+  deposit_policy: string
+  /** Old hand-written wording; the next save replaces it. */
+  legacy_cancel_policy: string
 }
 
 export type CloudbedsCancellationSetupUpdate = {
+  phone_cancellation: boolean
+  policy_details: string
+  deposit_policy: string
   allowed_source_ids: string[]
   allowed_rate_ids: string[]
   free_until_days_before_arrival: number
@@ -1653,7 +1661,7 @@ export function saveCloudbedsCancellationSetup(
   )
 }
 
-export function disableCloudbedsCancellation(hotelId: string) {
+export function removeCloudbedsCancellation(hotelId: string) {
   return api<{ status: "disabled"; hotel_id: string }>(
     `/api/v1/admin/hotels/${hotelId}/cloudbeds-cancellation/setup`,
     { method: "DELETE" },

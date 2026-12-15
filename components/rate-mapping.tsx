@@ -1,9 +1,10 @@
 "use client"
 
-import { registerUnsavedGuard } from "@/lib/unsaved-guard"
+import { confirmDiscardUnsaved, registerUnsavedGuard } from "@/lib/unsaved-guard"
 import { useState, useEffect } from "react"
+import Link from "next/link"
 import useSWR from "swr"
-import { Search, Star, RefreshCw, ChevronRight, Info } from "lucide-react"
+import { Search, Star, RefreshCw, ChevronRight, Info, Lock } from "lucide-react"
 import { api, ApiError, withQuery } from "@/lib/api"
 import {
   agentCanOffer,
@@ -13,10 +14,14 @@ import {
   isOffered,
   isSelectable,
   matchesFilter,
+  pmsLines,
   withLiveRooms,
+  settingsPolicyRooms,
   type BulkChange,
+  type HotelPolicies,
   type Plan,
   type RateFilter,
+  restrictionText,
 } from "@/lib/rate-mapping"
 import { useCurrentUser } from "@/lib/current-user-context"
 import { Button } from "@/components/ui/button"
@@ -34,6 +39,7 @@ type Catalog = {
   legacy: string[]
   plans: Plan[]
   revision: string
+  hotel_policies?: HotelPolicies | null
 }
 
 type Offer = {
@@ -67,6 +73,17 @@ const FILTERS: [RateFilter, string][] = [
   ["unreviewed", "Unreviewed"],
   ["not_offered", "Not offered"],
 ]
+const SettingsLink = ({ children }: { children: string }) => (
+  <Link
+    className="underline"
+    href="/settings#advanced"
+    onClick={(e) => {
+      if (!confirmDiscardUnsaved()) e.preventDefault()
+    }}
+  >
+    {children}
+  </Link>
+)
 const count = (n: number) => n + (n === 1 ? " rate" : " rates")
 
 export function RatePicker({
@@ -207,7 +224,7 @@ function Editor({
     let applied = 0
     for (const p of plans) {
       if (!selected.includes(p.code)) continue
-      const edited = bulkEdit(p, change, cb)
+      const edited = bulkEdit(p, change, cb, initial.hotel_policies)
       if (!edited) skipped.push(p.code)
       else {
         applied++
@@ -235,6 +252,9 @@ function Editor({
     ["deposit", "Deposit and payment policy"],
   ] as const
   const needsPolicy = cb && draft?.visibility === "offer" && !draft.base && !draft.missing
+  const policies = cb ? initial.hotel_policies : null
+  const fromSettings = draft ? settingsPolicyRooms(draft, policies) : null
+  const today = new Date().toLocaleDateString("en-CA")
   async function save() {
     setBusy(true)
     setError("")
@@ -499,7 +519,7 @@ function Editor({
                       {p.missing
                         ? "Missing from PMS"
                         : p.unsupported
-                          ? p.flags.join(", ")
+                          ? "Not offered · " + restrictionText(p)
                           : p.visibility === "unreviewed"
                             ? "Unreviewed · " + (strict ? "not offered" : "may be offered")
                             : isOffered(p)
@@ -650,7 +670,6 @@ function Editor({
                   setDraft(null)
                 }}
               >
-                {draft.flags.length > 0 && <p>{draft.flags.join(", ")}</p>}
                 {cb && draft.sample === false && (
                   <p className="rounded-lg bg-muted p-3 text-sm">
                     Cloudbeds did not return this plan for the sample stay. Check dates, restrictions and
@@ -663,25 +682,39 @@ function Editor({
                     Select at least one room and complete all fields before offering this package.
                   </p>
                 )}
-                <label className="grid gap-1">
-                  Voice visibility
-                  <select
-                    disabled={draft.base || (draft.unsupported && !draft.missing)}
-                    className={selectStyle}
-                    value={draft.visibility}
-                    onChange={(e) =>
-                      setDraft({ ...draft, visibility: e.target.value as Plan["visibility"] })
-                    }
-                  >
-                    <option disabled={draft.missing} value="unreviewed">
-                      Unreviewed
-                    </option>
-                    <option disabled={draft.unsupported} value="offer">
-                      Offer
-                    </option>
-                    <option value="hide">Hide</option>
-                  </select>
-                </label>
+                {isSelectable(draft) ? (
+                  <label className="grid gap-1">
+                    Voice visibility
+                    <select
+                      className={selectStyle}
+                      value={draft.visibility}
+                      onChange={(e) =>
+                        setDraft({ ...draft, visibility: e.target.value as Plan["visibility"] })
+                      }
+                    >
+                      <option disabled={draft.missing} value="unreviewed">
+                        Unreviewed
+                      </option>
+                      <option disabled={draft.unsupported} value="offer">
+                        Offer
+                      </option>
+                      <option value="hide">Hide</option>
+                    </select>
+                  </label>
+                ) : (
+                  <div className="grid gap-1">
+                    Voice visibility
+                    <p className="flex gap-2 rounded-lg bg-muted p-3">
+                      <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                      <span>
+                        <b>{draft.base ? "Always offered." : "Not offered."}</b>{" "}
+                        {draft.base
+                          ? "This is the hotel’s standard rate, so it can’t be hidden."
+                          : `This rate is restricted in ${cb ? "Cloudbeds" : "OPERA"}: ${restrictionText(draft)}.`}
+                      </span>
+                    </p>
+                  </div>
+                )}
                 <fieldset className="space-y-2">
                   <legend className="mb-1 font-medium">Applicable rooms</legend>
                   {draft.rooms.map((r) => (
@@ -704,26 +737,92 @@ function Editor({
                     </label>
                   ))}
                 </fieldset>
-                {!draft.unsupported &&
-                  fields.map(([k, label]) => (
-                    <label key={k} className="grid gap-1">
-                      {label}
-                      <Textarea
-                        required={needsPolicy}
-                        rows={k === "name" ? 1 : 3}
-                        maxLength={k === "name" ? 120 : k === "included" ? 500 : 600}
-                        placeholder={
-                          k === "name"
-                            ? draft.title
-                            : needsPolicy
-                              ? "Required"
-                              : "Use PMS or hotel default"
-                        }
-                        value={draft[k]}
-                        onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
-                      />
-                    </label>
-                  ))}
+                {(!draft.unsupported || draft.pms) &&
+                  fields.map(([k, label]) => {
+                    // A restricted rate has nothing to edit, only what OPERA holds.
+                    if (draft.unsupported && k === "name") return null
+                    const Field = draft.unsupported ? "div" : "label"
+                    const covered = k === "cancellation" ? (fromSettings?.covered ?? []) : []
+                    const settingsPolicy = covered.length > 0 && policies && (
+                      <div className="rounded-lg bg-muted p-3">
+                        <p>{policies.cancellation}</p>
+                        <p className={"mt-1 " + muted}>
+                          {fromSettings?.all
+                            ? "The hotel’s policy from Settings."
+                            : "The hotel’s policy from Settings, for " +
+                              covered.map((r) => r.name).join(", ") +
+                              ". Enter the policy for the other rooms below."}{" "}
+                          <SettingsLink>Change in Settings</SettingsLink>
+                        </p>
+                      </div>
+                    )
+                    if (settingsPolicy && fromSettings?.all)
+                      return (
+                        <div key={k} className="grid gap-1">
+                          {label}
+                          {settingsPolicy}
+                        </div>
+                      )
+                    const hotelDeposit = k === "deposit" && policies?.deposit
+                    const fromOpera = k !== "name" && draft.pms ? pmsLines(draft.pms, k, today) : undefined
+                    return (
+                      <Field key={k} className="grid gap-1">
+                        {label}
+                        {settingsPolicy}
+                        {fromOpera !== undefined && (
+                          <div className="rounded-lg bg-muted p-3">
+                            {fromOpera === null ? (
+                              <p>Could not read this from OPERA.</p>
+                            ) : fromOpera.length ? (
+                              fromOpera.map((line, i) => <p key={i}>{line}</p>)
+                            ) : (
+                              <p>{k === "included" ? "No packages in OPERA" : "No policy in OPERA"}</p>
+                            )}
+                            <p className={"mt-1 " + muted}>
+                              {k === "included"
+                                ? "Packages on this rate in OPERA."
+                                : draft.unsupported
+                                  ? "As set up in OPERA."
+                                  : "As set up in OPERA. On a call, the agent uses OPERA’s terms for the stay’s dates."}
+                            </p>
+                          </div>
+                        )}
+                        {!draft.unsupported && (
+                          <Textarea
+                            required={needsPolicy && !hotelDeposit}
+                            rows={k === "name" ? 1 : 3}
+                            maxLength={k === "name" ? 120 : k === "included" ? 500 : 600}
+                            placeholder={
+                              k === "name"
+                                ? draft.title
+                                : hotelDeposit
+                                  ? hotelDeposit
+                                  : needsPolicy
+                                    ? "Required"
+                                    : cb && k !== "included"
+                                      ? "No policy, so the agent has nothing to tell callers"
+                                      : fromOpera !== undefined
+                                        ? "Optional. Type here to replace what OPERA says"
+                                        : "Use PMS or hotel default"
+                            }
+                            value={draft[k]}
+                            onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
+                          />
+                        )}
+                        {hotelDeposit && (
+                          <span className={muted}>Leave blank to use the hotel’s policy from Settings.</span>
+                        )}
+                        {k === "cancellation" && policies && !covered.length && (
+                          <span className={muted}>
+                            {policies.rates
+                              ? "This rate isn’t covered by the hotel’s policy in Settings."
+                              : "No hotel policy is set in Settings yet."}{" "}
+                            <SettingsLink>Open Settings</SettingsLink>
+                          </span>
+                        )}
+                      </Field>
+                    )
+                  })}
                 {(!draft.unsupported || draft.missing) && (
                   <Button
                     type="submit"
