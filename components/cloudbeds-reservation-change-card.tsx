@@ -7,7 +7,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
-import { Textarea } from "@/components/ui/textarea"
+import { RatePicker } from "@/components/rate-mapping"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -298,19 +298,11 @@ export function CloudbedsReservationChangeCard({ hotelId }: { hotelId: string })
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="cloudbeds-change-rates">Approved rate IDs</Label>
+                <Label>Approved rates</Label>
                 <p className="text-xs text-muted-foreground">
-                  The Cloudbeds rate IDs a caller may change by phone, one per line. A
-                  reservation on any other rate goes to the Front Desk.
+                  Other rates go to the Front Desk. These permissions are separate from voice sales.
                 </p>
-                <Textarea
-                  id="cloudbeds-change-rates"
-                  className="font-mono"
-                  rows={4}
-                  value={rateIdsText}
-                  onChange={(event) => setRateIdsText(event.target.value)}
-                  placeholder="127407175696613"
-                />
+                <RatePicker key={hotelId} hotelId={hotelId} value={rateIdsText} onChange={setRateIdsText} />
                 {badRateIds.length > 0 && (
                   <p className="text-xs text-destructive">
                     Rate IDs are digits only: {badRateIds.join(", ")}

@@ -68,6 +68,7 @@ const sections: NavSection[] = [
       { label: "Knowledge Base", href: "/knowledge-base", icon: <Building2 className="w-4 h-4" />, visible: true },
       { label: "KB Suggestions", href: KB_SUGGESTIONS_ROUTE, icon: <Lightbulb className="w-4 h-4" />, visible: true, badge: "kbSuggestions" },
       { label: "Room Mapping", href: "/room-mapping", icon: <Bed className="w-4 h-4" />, visible: true },
+      { label: "Rate Mapping", href: "/rate-mapping", icon: <DollarSign className="w-4 h-4" />, visible: true },
       { label: "Agent Configuration", href: "/agent-config", icon: <Mic className="w-4 h-4" />, visible: true },
     ],
   },
@@ -118,7 +119,9 @@ export function Sidebar() {
   ]
   const available = groups.map(({ label, items }) => ({
     label,
-    items: items.filter(item => item.visible && lineVisible(item.href)),
+    items: items.filter(item => item.visible && lineVisible(item.href) &&
+      (item.href !== "/rate-mapping" || (isPlatformAdmin && hotels.some(h =>
+        h.hotel_id === hotelId && ["cloudbeds", "opera"].includes(h.pms_provider))))),
   }))
   const pages = available.flatMap(section => section.items)
   const currentPageLabel = pages.find(item => matchesPage(pathname, item.href))?.label ?? "Workspace"

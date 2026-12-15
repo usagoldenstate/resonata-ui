@@ -217,7 +217,7 @@ export function ReservationFlowStep({ ctx }: { ctx: StepContext }) {
     setError(null)
     try {
       await updateHotelOperatorSettings(hotelId, {
-        preferred_rate_code: preferredRateCode.trim() || null,
+        ...(["opera", "cloudbeds"].includes(detail.pms_provider) ? {} : {preferred_rate_code: preferredRateCode.trim() || null}),
       })
       await updateHotelPlatformSettings(hotelId, {
         reservation_flow: flow,
@@ -474,10 +474,11 @@ export function ReservationFlowStep({ ctx }: { ctx: StepContext }) {
         <Field
           label="Preferred rate code"
           htmlFor="preferredRateCode"
-          hint="The rate the agent leads with when several are available. Optional."
+          hint={["opera", "cloudbeds"].includes(detail.pms_provider) ? "Review and approve rates in Rate Mapping before launch." : "The rate the agent leads with when several are available. Optional."}
         >
           <Input
             id="preferredRateCode"
+            disabled={["opera", "cloudbeds"].includes(detail.pms_provider)}
             value={preferredRateCode}
             onChange={(e) => setPreferredRateCode(e.target.value)}
             placeholder="BAR"

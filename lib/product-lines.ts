@@ -70,6 +70,7 @@ const LINE_RULES: LineRule[] = [
   // Built from reservations-line calls only (sales calls are not analyzed).
   { line: "reservations", matches: prefix("/knowledge-suggestions") },
   { line: "reservations", matches: prefix("/room-mapping") },
+  { line: "reservations", matches: prefix("/rate-mapping") },
   { line: "sales", matches: prefix("/sales-inquiries") },
 ]
 

@@ -440,6 +440,7 @@ export function AgentConfigTab({
   const [emailRouting, setEmailRouting] = useState<DepartmentDraft[]>([])
   const [salesEmailSender, setSalesEmailSender] = useState<string | null>(null)
   const [departments, setDepartments] = useState<Department[]>([])
+  const [mappedRates, setMappedRates] = useState(false)
   const [preferredRateCode, setPreferredRateCode] = useState("")
   const [agentName, setAgentName] = useState("")
   const [voiceId, setVoiceId] = useState("")
@@ -504,6 +505,7 @@ export function AgentConfigTab({
     const loadedAgentName = hotel.agent_name ?? ""
     const loadedVoiceId = hotel.voice_id ?? ""
     const loadedFirstMessage = hotel.first_message ?? ""
+    setMappedRates(["cloudbeds", "opera"].includes(hotel.pms_provider))
     const loadedPreferredRateCode = String(hotel.preferred_rate_code ?? "")
     const loadedEmailRouting = departmentDrafts(hotel.sales_departments)
     setEmailRouting(loadedEmailRouting)
@@ -776,7 +778,7 @@ export function AgentConfigTab({
       if (voiceId !== baseline.voiceId) hotelBody.voice_id = voiceId
       if (lines?.reservations) {
         hotelBody.first_message = firstMessage || null
-        hotelBody.preferred_rate_code = preferredRateCode || null
+        if (!mappedRates) hotelBody.preferred_rate_code = preferredRateCode || null
       }
       if (lines?.sales) {
         // Blank clears to the template server-side.
@@ -923,7 +925,7 @@ export function AgentConfigTab({
             Preferred Rate Code
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            The rate code the AI agent should use when selling this property
+            {mappedRates ? "Platform admins can change this in Rate Mapping." : "The rate code the AI agent should use when selling this property"}
           </p>
         </CardHeader>
         <CardContent>
@@ -936,6 +938,7 @@ export function AgentConfigTab({
             </label>
             <Input
               id="preferred-rate"
+              disabled={mappedRates}
               value={preferredRateCode}
               onChange={(e) => setPreferredRateCode(e.target.value)}
               placeholder="e.g. BAR, RACK, PROMO2024"
