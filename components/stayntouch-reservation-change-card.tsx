@@ -251,7 +251,8 @@ export function StaynTouchReservationChangeCard({ hotelId }: { hotelId: string }
                 The agent changes only bookings that match these lists and arrive after today.
                 Free-cancellation deadlines are read from each rate&apos;s policy in StayNTouch, so
                 there is nothing to enter here. A change that lowers the total on a reservation
-                with money paid goes to the Front Desk. The caller hears the new total and must
+                with money paid goes to the Front Desk, and so does adding nights once a room is
+                assigned. The caller hears the new total and must
                 agree before anything is changed.
               </p>
 
