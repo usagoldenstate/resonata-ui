@@ -6,7 +6,7 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { CatalogTable } from "@/components/stayntouch-cancellation-card"
+import { CatalogTable, stillListed } from "@/components/stayntouch-cancellation-card"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -73,8 +73,8 @@ export function StaynTouchReservationChangeCard({ hotelId }: { hotelId: string }
 
   const applySetup = useCallback((next: StaynTouchReservationChangeSetup) => {
     setSetup(next)
-    setOrigins(new Set((next.saved?.allowed_origins ?? []).map((ref) => ref.id)))
-    setSources(new Set((next.saved?.allowed_sources ?? []).map((ref) => ref.id)))
+    setOrigins(stillListed(next.saved?.allowed_origins, next.catalogs.origins))
+    setSources(stillListed(next.saved?.allowed_sources, next.catalogs.sources))
     setKinds(new Set(next.saved?.allowed_changes ?? ["dates", "guests"]))
     setError(null)
   }, [])

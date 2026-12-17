@@ -35,6 +35,16 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** Saved ids StayNTouch still lists. A deleted one has no checkbox to untick,
+ *  and would make every save fail. */
+export function stillListed(
+  saved: { id: number }[] | undefined,
+  catalog: { id: number }[],
+): Set<number> {
+  const listed = new Set(catalog.map((item) => item.id))
+  return new Set((saved ?? []).map((ref) => ref.id).filter((id) => listed.has(id)))
+}
+
 export function StaynTouchCancellationCard({ hotelId }: { hotelId: string }) {
   const [setup, setSetup] = useState<StaynTouchCancellationSetup | null>(null)
   const [origins, setOrigins] = useState<Set<number>>(new Set())
@@ -47,9 +57,9 @@ export function StaynTouchCancellationCard({ hotelId }: { hotelId: string }) {
 
   const applySetup = useCallback((next: StaynTouchCancellationSetup) => {
     setSetup(next)
-    setOrigins(new Set((next.saved?.allowed_origins ?? []).map((ref) => ref.id)))
-    setSources(new Set((next.saved?.allowed_sources ?? []).map((ref) => ref.id)))
-    setTravelSites(new Set((next.saved?.travel_site_sources ?? []).map((ref) => ref.id)))
+    setOrigins(stillListed(next.saved?.allowed_origins, next.catalogs.origins))
+    setSources(stillListed(next.saved?.allowed_sources, next.catalogs.sources))
+    setTravelSites(stillListed(next.saved?.travel_site_sources, next.catalogs.sources))
     setError(null)
   }, [])
 
