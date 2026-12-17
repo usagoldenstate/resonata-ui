@@ -58,6 +58,7 @@ import { SelfServiceBlockedDatesCard } from "@/components/self-service-blocked-d
 import { OperaCancellationCard } from "@/components/opera-cancellation-card"
 import { OperaReservationChangeCard } from "@/components/opera-reservation-change-card"
 import { StaynTouchCancellationCard } from "@/components/stayntouch-cancellation-card"
+import { StaynTouchReservationChangeCard } from "@/components/stayntouch-reservation-change-card"
 import { CloudbedsCancellationCard } from "@/components/cloudbeds-cancellation-card"
 import { CloudbedsReservationChangeCard } from "@/components/cloudbeds-reservation-change-card"
 import { useHotel } from "@/lib/hotel-context"
@@ -1458,6 +1459,11 @@ export default function SettingsPage() {
                       detail?.pms_provider === "stayntouch" &&
                       hotelId && (
                         <StaynTouchCancellationCard hotelId={hotelId} />
+                      )}
+                    {savedLines.reservations &&
+                      detail?.pms_provider === "stayntouch" &&
+                      hotelId && (
+                        <StaynTouchReservationChangeCard hotelId={hotelId} />
                       )}
                     {savedLines.reservations &&
                       detail?.pms_provider === "cloudbeds" &&

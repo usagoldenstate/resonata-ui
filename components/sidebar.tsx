@@ -32,6 +32,7 @@ import { useCurrentUser } from "@/lib/current-user-context"
 import { featureFlags } from "@/lib/env"
 import { organizationScopeLabel, useHotel } from "@/lib/hotel-context"
 import { lineRequiredFor, routeAvailable } from "@/lib/product-lines"
+import { hasRateMapping } from "@/lib/rate-mapping"
 import { confirmDiscardUnsaved } from "@/lib/unsaved-guard"
 
 import { BrandLogo } from "@/components/brand-logo"
@@ -121,7 +122,7 @@ export function Sidebar() {
     label,
     items: items.filter(item => item.visible && lineVisible(item.href) &&
       (item.href !== "/rate-mapping" || (isPlatformAdmin && hotels.some(h =>
-        h.hotel_id === hotelId && ["cloudbeds", "opera"].includes(h.pms_provider))))),
+        h.hotel_id === hotelId && hasRateMapping(h.pms_provider))))),
   }))
   const pages = available.flatMap(section => section.items)
   const currentPageLabel = pages.find(item => matchesPage(pathname, item.href))?.label ?? "Workspace"

@@ -1,3 +1,13 @@
+/** The PMSs that have rate mapping, by `pms_provider`, with the name to show. */
+export const RATE_MAPPING_PMS: Record<string, string> = {
+  opera: "OPERA",
+  cloudbeds: "Cloudbeds",
+  stayntouch: "StayNTouch",
+}
+
+export const hasRateMapping = (provider?: string | null) =>
+  !!provider && Object.hasOwn(RATE_MAPPING_PMS, provider)
+
 export type Visibility = "offer" | "hide" | "unreviewed"
 
 export type Plan = {
@@ -17,7 +27,7 @@ export type Plan = {
   included: string
   cancellation: string
   deposit: string
-  /** OPERA only: what the PMS holds, read without dates. A null list = could not be read. */
+  /** OPERA and StayNTouch: what the PMS holds, read without dates. A null list = could not be read. */
   pms?: PmsDetails | null
 }
 
@@ -144,7 +154,7 @@ const WORDS: Record<string, string> = {
   PerPerson: "per person",
   PerRoom: "per room",
 }
-// Unknown OPERA values read as words: "CertainNightsOfTheWeek" -> "certain nights of the week".
+// Unknown PMS values read as words: "CertainNightsOfTheWeek" -> "certain nights of the week".
 const words = (v: string) => WORDS[v] ?? v.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()
 
 const day = (iso: string) =>
@@ -155,7 +165,7 @@ const day = (iso: string) =>
     timeZone: "UTC",
   })
 
-/** One OPERA policy schedule in words, with its dates and conditions. `today` is YYYY-MM-DD. */
+/** One PMS policy schedule in words, with its dates and conditions. `today` is YYYY-MM-DD. */
 export function policyText(s: PmsPolicy, today: string) {
   const when =
     s.start && s.start > today
@@ -172,7 +182,7 @@ export function policyText(s: PmsPolicy, today: string) {
   return (s.text || s.code) + (parts.length ? " (" + parts.join("; ") + ")" : "")
 }
 
-/** What OPERA holds for one field, as lines. [] = nothing in OPERA, null = could not be read. */
+/** What the PMS holds for one field, as lines. [] = nothing there, null = could not be read. */
 export function pmsLines(
   d: PmsDetails,
   field: "included" | "cancellation" | "deposit",

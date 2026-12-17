@@ -1,11 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { agentCanOffer, bulkEdit, canBePreferred, isSelectable, matchesFilter, pmsLines, policyText, restrictionText, settingsPolicyRooms } from '../lib/rate-mapping.ts'
+import { agentCanOffer, bulkEdit, canBePreferred, hasRateMapping, isSelectable, matchesFilter, pmsLines, policyText, restrictionText, settingsPolicyRooms } from '../lib/rate-mapping.ts'
 
 const plan = (over = {}) => ({
   code: 'RACK', title: 'Flexible', description: '', flags: [], rooms: [{ id: '1', rate: 'R', name: 'King' }],
   approved: [], visibility: 'unreviewed', unsupported: false, missing: false, base: false, sample: null,
   name: '', included: '', cancellation: '', deposit: '', ...over,
+})
+
+test('rate mapping covers OPERA, Cloudbeds and StayNTouch only', () => {
+  for (const p of ['opera', 'cloudbeds', 'stayntouch']) assert.equal(hasRateMapping(p), true)
+  for (const p of ['mock', 'toString', '', null, undefined]) assert.equal(hasRateMapping(p), false)
 })
 
 test('only rates marked Offer count as offered or can become preferred', () => {

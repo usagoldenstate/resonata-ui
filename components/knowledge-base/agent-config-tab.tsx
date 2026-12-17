@@ -36,6 +36,7 @@ import {
   type SalesDepartment,
 } from "@/lib/api"
 import { lineSetOf, type HotelLines, type LineSet } from "@/lib/product-lines"
+import { hasRateMapping } from "@/lib/rate-mapping"
 import {
   confirmDiscardUnsaved,
   registerUnsavedGuard,
@@ -505,7 +506,7 @@ export function AgentConfigTab({
     const loadedAgentName = hotel.agent_name ?? ""
     const loadedVoiceId = hotel.voice_id ?? ""
     const loadedFirstMessage = hotel.first_message ?? ""
-    setMappedRates(["cloudbeds", "opera"].includes(hotel.pms_provider))
+    setMappedRates(hasRateMapping(hotel.pms_provider))
     const loadedPreferredRateCode = String(hotel.preferred_rate_code ?? "")
     const loadedEmailRouting = departmentDrafts(hotel.sales_departments)
     setEmailRouting(loadedEmailRouting)

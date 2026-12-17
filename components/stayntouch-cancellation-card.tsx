@@ -39,6 +39,7 @@ export function StaynTouchCancellationCard({ hotelId }: { hotelId: string }) {
   const [setup, setSetup] = useState<StaynTouchCancellationSetup | null>(null)
   const [origins, setOrigins] = useState<Set<number>>(new Set())
   const [sources, setSources] = useState<Set<number>>(new Set())
+  const [travelSites, setTravelSites] = useState<Set<number>>(new Set())
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -48,6 +49,7 @@ export function StaynTouchCancellationCard({ hotelId }: { hotelId: string }) {
     setSetup(next)
     setOrigins(new Set((next.saved?.allowed_origins ?? []).map((ref) => ref.id)))
     setSources(new Set((next.saved?.allowed_sources ?? []).map((ref) => ref.id)))
+    setTravelSites(new Set((next.saved?.travel_site_sources ?? []).map((ref) => ref.id)))
     setError(null)
   }, [])
 
@@ -97,6 +99,7 @@ export function StaynTouchCancellationCard({ hotelId }: { hotelId: string }) {
       const next = await saveStaynTouchCancellationSetup(hotelId, {
         allowed_origin_ids: [...origins],
         allowed_source_ids: [...sources],
+        travel_site_source_ids: [...travelSites],
       })
       applySetup(next)
       toast.success("StayNTouch cancellation setup validated and saved.")
@@ -196,8 +199,34 @@ export function StaynTouchCancellationCard({ hotelId }: { hotelId: string }) {
                 rows={setup.catalogs.sources.map((item) => ({
                   item,
                   checked: sources.has(item.id),
-                  values: [item.label, item.description || "—", item.active ? "Active" : "Inactive"],
+                  unavailable: travelSites.has(item.id),
+                  values: [
+                    item.label,
+                    item.description || "—",
+                    travelSites.has(item.id)
+                      ? "Marked as a travel site below"
+                      : item.active ? "Active" : "Inactive",
+                  ],
                   onToggle: () => toggle(setSources, item.id),
+                }))}
+              />
+              <CatalogTable
+                title="Travel site sources (optional)"
+                hint="Sources used for bookings made on travel sites such as Expedia. Callers with these bookings are told to contact the site they booked with. A source can be approved above or marked here, not both."
+                columns={["Travel site", "Code", "Description", "Status"]}
+                rows={setup.catalogs.sources.map((item) => ({
+                  item,
+                  checked: travelSites.has(item.id),
+                  unavailable: sources.has(item.id),
+                  checkboxLabel: `Mark ${item.label} as a travel site`,
+                  values: [
+                    item.label,
+                    item.description || "—",
+                    sources.has(item.id)
+                      ? "Approved above"
+                      : item.active ? "Active" : "Inactive",
+                  ],
+                  onToggle: () => toggle(setTravelSites, item.id),
                 }))}
               />
 
@@ -244,11 +273,14 @@ export function StaynTouchCancellationCard({ hotelId }: { hotelId: string }) {
 type CatalogRow = {
   item: StaynTouchCancellationCatalogItem
   checked: boolean
+  // Chosen in the other list, so it can't be ticked here.
+  unavailable?: boolean
+  checkboxLabel?: string
   values: string[]
   onToggle: () => void
 }
 
-function CatalogTable({ title, hint, columns, rows }: { title: string; hint?: string; columns: string[]; rows: CatalogRow[] }) {
+export function CatalogTable({ title, hint, columns, rows }: { title: string; hint?: string; columns: string[]; rows: CatalogRow[] }) {
   return (
     <div className="space-y-2">
       <Label>{title}</Label>
@@ -269,8 +301,8 @@ function CatalogTable({ title, hint, columns, rows }: { title: string; hint?: st
                     type="checkbox"
                     checked={row.checked}
                     onChange={row.onToggle}
-                    disabled={!row.item.active && !row.checked}
-                    aria-label={`Allow ${row.item.label}`}
+                    disabled={(!row.item.active || row.unavailable) && !row.checked}
+                    aria-label={row.checkboxLabel ?? `Allow ${row.item.label}`}
                   />
                 </td>
                 {row.values.map((value, index) => <td className={index === 0 ? "px-3 py-2 font-mono" : "px-3 py-2"} key={`${row.item.id}-${index}`}>{value}</td>)}

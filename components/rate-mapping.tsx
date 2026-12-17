@@ -11,10 +11,12 @@ import {
   bulkEdit,
   canBePreferred,
   contains,
+  hasRateMapping,
   isOffered,
   isSelectable,
   matchesFilter,
   pmsLines,
+  RATE_MAPPING_PMS,
   withLiveRooms,
   settingsPolicyRooms,
   type BulkChange,
@@ -143,7 +145,7 @@ export function RatePicker({
 
 export function RateMapping({ hotelId, provider }: { hotelId: string; provider?: string }) {
   const { isPlatformAdmin } = useCurrentUser()
-  const supported = provider === "opera" || provider === "cloudbeds"
+  const supported = hasRateMapping(provider)
   const { data, error, mutate } = useSWR(
     isPlatformAdmin && supported ? path(hotelId) : null,
     fetchCatalog,
@@ -152,7 +154,7 @@ export function RateMapping({ hotelId, provider }: { hotelId: string; provider?:
   if (!isPlatformAdmin || !supported)
     return (
       <p className="p-8 text-sm">
-        Rate mapping is available to platform admins for OPERA and Cloudbeds hotels.
+        Rate mapping is available to platform admins for OPERA, Cloudbeds and StayNTouch hotels.
       </p>
     )
   if (error)
@@ -175,6 +177,7 @@ function Editor({
   reload: () => Promise<unknown>
 }) {
   const cb = initial.provider === "cloudbeds"
+  const pms = RATE_MAPPING_PMS[initial.provider] ?? "the PMS"
   const [changes, setChanges] = useState<Record<string, Plan>>({})
   const [preferred, setPreferred] = useState(initial.preferred)
   const [strict, setStrict] = useState(initial.strict)
@@ -287,7 +290,7 @@ function Editor({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-semibold">
-            {cb ? "Cloudbeds" : "OPERA"} · {plans.length} rate plans
+            {pms} · {plans.length} rate plans
           </h2>
           <p className={muted}>
             {cb
@@ -402,7 +405,7 @@ function Editor({
                   ) : (
                     <>
                       <p>
-                        <b>On:</b> The agent quotes only rate plans marked Offer. New plans added in OPERA stay
+                        <b>On:</b> The agent quotes only rate plans marked Offer. New plans added in {pms} stay
                         off sale until you approve them.
                       </p>
                       <p>
@@ -710,7 +713,7 @@ function Editor({
                         <b>{draft.base ? "Always offered." : "Not offered."}</b>{" "}
                         {draft.base
                           ? "This is the hotel’s standard rate, so it can’t be hidden."
-                          : `This rate is restricted in ${cb ? "Cloudbeds" : "OPERA"}: ${restrictionText(draft)}.`}
+                          : `This rate is restricted in ${pms}: ${restrictionText(draft)}.`}
                       </span>
                     </p>
                   </div>
@@ -739,7 +742,7 @@ function Editor({
                 </fieldset>
                 {(!draft.unsupported || draft.pms) &&
                   fields.map(([k, label]) => {
-                    // A restricted rate has nothing to edit, only what OPERA holds.
+                    // A restricted rate has nothing to edit, only what the PMS holds.
                     if (draft.unsupported && k === "name") return null
                     const Field = draft.unsupported ? "div" : "label"
                     const covered = k === "cancellation" ? (fromSettings?.covered ?? []) : []
@@ -764,26 +767,26 @@ function Editor({
                         </div>
                       )
                     const hotelDeposit = k === "deposit" && policies?.deposit
-                    const fromOpera = k !== "name" && draft.pms ? pmsLines(draft.pms, k, today) : undefined
+                    const fromPms = k !== "name" && draft.pms ? pmsLines(draft.pms, k, today) : undefined
                     return (
                       <Field key={k} className="grid gap-1">
                         {label}
                         {settingsPolicy}
-                        {fromOpera !== undefined && (
+                        {fromPms !== undefined && (
                           <div className="rounded-lg bg-muted p-3">
-                            {fromOpera === null ? (
-                              <p>Could not read this from OPERA.</p>
-                            ) : fromOpera.length ? (
-                              fromOpera.map((line, i) => <p key={i}>{line}</p>)
+                            {fromPms === null ? (
+                              <p>Could not read this from {pms}.</p>
+                            ) : fromPms.length ? (
+                              fromPms.map((line, i) => <p key={i}>{line}</p>)
                             ) : (
-                              <p>{k === "included" ? "No packages in OPERA" : "No policy in OPERA"}</p>
+                              <p>{k === "included" ? `No packages in ${pms}` : `No policy in ${pms}`}</p>
                             )}
                             <p className={"mt-1 " + muted}>
                               {k === "included"
-                                ? "Packages on this rate in OPERA."
+                                ? `Packages on this rate in ${pms}.`
                                 : draft.unsupported
-                                  ? "As set up in OPERA."
-                                  : "As set up in OPERA. On a call, the agent uses OPERA’s terms for the stay’s dates."}
+                                  ? `As set up in ${pms}.`
+                                  : `As set up in ${pms}. On a call, the agent uses ${pms}’s terms for the stay’s dates.`}
                             </p>
                           </div>
                         )}
@@ -801,8 +804,8 @@ function Editor({
                                     ? "Required"
                                     : cb && k !== "included"
                                       ? "No policy, so the agent has nothing to tell callers"
-                                      : fromOpera !== undefined
-                                        ? "Optional. Type here to replace what OPERA says"
+                                      : fromPms !== undefined
+                                        ? `Optional. Type here to replace what ${pms} says`
                                         : "Use PMS or hotel default"
                             }
                             value={draft[k]}

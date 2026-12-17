@@ -1559,6 +1559,8 @@ export type StaynTouchCancellationCatalogItem = {
 export type StaynTouchCancellationConfig = {
   allowed_origins: { id: number; name: string }[]
   allowed_sources: { id: number; code: string }[]
+  /** Callers with these bookings are told to contact the site they booked with. */
+  travel_site_sources?: { id: number; code: string }[]
   catalog_verified_at: string
 }
 
@@ -1575,6 +1577,7 @@ export type StaynTouchCancellationSetup = {
 export type StaynTouchCancellationSetupUpdate = {
   allowed_origin_ids: number[]
   allowed_source_ids: number[]
+  travel_site_source_ids: number[]
 }
 
 export function fetchStaynTouchCancellationSetup(
@@ -1600,6 +1603,53 @@ export function saveStaynTouchCancellationSetup(
 export function disableStaynTouchCancellation(hotelId: string) {
   return api<{ status: "disabled"; hotel_id: string }>(
     `/api/v1/admin/hotels/${hotelId}/stayntouch-cancellation/setup`,
+    { method: "DELETE" },
+  )
+}
+
+export type StaynTouchReservationChangeConfig = {
+  allowed_changes: ReservationChangeKind[]
+  allowed_origins: { id: number; name: string }[]
+  allowed_sources: { id: number; code: string }[]
+  catalog_verified_at: string
+}
+
+export type StaynTouchReservationChangeSetup = {
+  saved: StaynTouchReservationChangeConfig | null
+  ready: boolean
+  validation_errors: string[]
+  catalogs: StaynTouchCancellationSetup["catalogs"]
+}
+
+export type StaynTouchReservationChangeSetupUpdate = {
+  allowed_changes: ReservationChangeKind[]
+  allowed_origin_ids: number[]
+  allowed_source_ids: number[]
+}
+
+export function fetchStaynTouchReservationChangeSetup(
+  hotelId: string,
+  opts: Pick<Options, "signal"> = {},
+) {
+  return api<StaynTouchReservationChangeSetup>(
+    `/api/v1/admin/hotels/${hotelId}/stayntouch-reservation-changes/setup`,
+    opts,
+  )
+}
+
+export function saveStaynTouchReservationChangeSetup(
+  hotelId: string,
+  body: StaynTouchReservationChangeSetupUpdate,
+) {
+  return api<StaynTouchReservationChangeSetup>(
+    `/api/v1/admin/hotels/${hotelId}/stayntouch-reservation-changes/setup`,
+    { method: "PUT", body },
+  )
+}
+
+export function disableStaynTouchReservationChanges(hotelId: string) {
+  return api<{ status: "disabled"; hotel_id: string }>(
+    `/api/v1/admin/hotels/${hotelId}/stayntouch-reservation-changes/setup`,
     { method: "DELETE" },
   )
 }
