@@ -66,62 +66,11 @@ export function withQuery(path: string, params: Record<string, QueryValue>): str
   return query ? `${path}?${query}` : path
 }
 
-export async function api<T = unknown>(path: string, opts: Options = {}): Promise<T> {
-  if (!env.apiUrl) {
-    throw new ApiError(
-      0,
-      path,
-      "NEXT_PUBLIC_API_URL is not set — UI cannot reach the backend.",
-    )
-  }
-  const url = `${env.apiUrl.replace(/\/$/, "")}${path}`
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "ngrok-skip-browser-warning": "true",
-  }
-  const token = await clerkTokenGetter?.()
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
-  }
-
-  const res = await fetch(url, {
-    method: opts.method ?? "GET",
-    headers,
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    signal: opts.signal,
-  })
-
-  if (!res.ok) {
-    if (res.status === 401 && unauthorizedHandler) {
-      if (typeof window !== "undefined") {
-        window.localStorage.removeItem("resonata.selected_hotel_id")
-        window.localStorage.removeItem("resonata.hotel_scope")
-      }
-      await unauthorizedHandler()
-    }
-    let body: unknown = undefined
-    try {
-      body = await res.json()
-    } catch {
-      // non-JSON error body — keep going
-    }
-    throw new ApiError(res.status, url, `API ${res.status} for ${path}`, body)
-  }
-
-  if (opts.parseJson === false) {
-    return undefined as T
-  }
-  return (await res.json()) as T
-}
-
-// Streaming variant of api(): POSTs and returns the raw Response so callers
-// can read an SSE body incrementally via res.body.getReader(). Same base URL,
-// auth, ngrok header, and non-2xx -> ApiError semantics as api(). Used by the
-// reporting insights chat (lib/reporting-chat.ts) — EventSource can't POST or
-// send an Authorization header, hence fetch + reader.
-export async function apiStream(
+// Shared by api(), apiStream() and apiStreamForm(): base URL, auth, ngrok
+// header, and non-2xx -> ApiError (clearing the stored scope on a 401).
+async function send(
   path: string,
-  opts: { body: unknown; signal?: AbortSignal },
+  init: { method: string; body?: BodyInit; json: boolean; signal?: AbortSignal },
 ): Promise<Response> {
   if (!env.apiUrl) {
     throw new ApiError(
@@ -132,19 +81,20 @@ export async function apiStream(
   }
   const url = `${env.apiUrl.replace(/\/$/, "")}${path}`
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
     "ngrok-skip-browser-warning": "true",
   }
+  // FormData bodies set their own multipart Content-Type (with boundary).
+  if (init.json) headers["Content-Type"] = "application/json"
   const token = await clerkTokenGetter?.()
   if (token) {
     headers.Authorization = `Bearer ${token}`
   }
 
   const res = await fetch(url, {
-    method: "POST",
+    method: init.method,
     headers,
-    body: JSON.stringify(opts.body),
-    signal: opts.signal,
+    body: init.body,
+    signal: init.signal,
   })
 
   if (!res.ok) {
@@ -163,10 +113,56 @@ export async function apiStream(
     }
     throw new ApiError(res.status, url, `API ${res.status} for ${path}`, body)
   }
+  return res
+}
+
+export async function api<T = unknown>(path: string, opts: Options = {}): Promise<T> {
+  const res = await send(path, {
+    method: opts.method ?? "GET",
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    json: true,
+    signal: opts.signal,
+  })
+  if (opts.parseJson === false) {
+    return undefined as T
+  }
+  return (await res.json()) as T
+}
+
+function streamable(res: Response): Response {
   if (!res.body) {
-    throw new ApiError(0, url, "Response body is not streamable in this browser.")
+    throw new ApiError(0, res.url, "Response body is not streamable in this browser.")
   }
   return res
+}
+
+// Streaming variant of api(): POSTs and returns the raw Response so callers
+// can read an SSE body incrementally (see lib/sse.ts). Same base URL, auth,
+// ngrok header, and non-2xx -> ApiError semantics as api(). Used by the
+// reporting insights chat (lib/reporting-chat.ts) — EventSource can't POST or
+// send an Authorization header, hence fetch + reader.
+export async function apiStream(
+  path: string,
+  opts: { body: unknown; signal?: AbortSignal },
+): Promise<Response> {
+  return streamable(
+    await send(path, {
+      method: "POST",
+      body: JSON.stringify(opts.body),
+      json: true,
+      signal: opts.signal,
+    }),
+  )
+}
+
+// apiStream() for a multipart upload (Knowledge Base "Add from document").
+export async function apiStreamForm(
+  path: string,
+  opts: { form: FormData; signal?: AbortSignal },
+): Promise<Response> {
+  return streamable(
+    await send(path, { method: "POST", body: opts.form, json: false, signal: opts.signal }),
+  )
 }
 
 export type CallMetricsSummary = {

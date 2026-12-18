@@ -5,6 +5,7 @@
 // services/reporting_chat/service.py — keep the event union in sync with it.
 
 import { apiStream } from "./api"
+import { readSseEvents } from "./sse"
 
 export type ChatHistoryMessage = { role: "user" | "assistant"; content: string }
 
@@ -93,27 +94,8 @@ export async function* streamReportingChat(
     `/api/v1/reporting/chat?hotel_id=${encodeURIComponent(hotelId)}`,
     { body, signal },
   )
-  const reader = res.body!.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ""
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      let separator: number
-      while ((separator = buffer.indexOf("\n\n")) >= 0) {
-        const frame = buffer.slice(0, separator)
-        buffer = buffer.slice(separator + 2)
-        if (!frame.trim() || frame.startsWith(":")) continue // ping / keepalive
-        const eventName = /^event: (.+)$/m.exec(frame)?.[1]
-        const dataRaw = /^data: (.+)$/m.exec(frame)?.[1]
-        if (!eventName || dataRaw === undefined || !KNOWN_EVENTS.has(eventName)) continue
-        yield { event: eventName, data: JSON.parse(dataRaw) } as ChatSseEvent
-      }
-    }
-  } finally {
-    reader.releaseLock()
+  for await (const { event, data } of readSseEvents(res)) {
+    if (KNOWN_EVENTS.has(event)) yield { event, data } as ChatSseEvent
   }
 }
 

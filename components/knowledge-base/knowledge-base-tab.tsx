@@ -32,6 +32,7 @@ import {
   ExternalLink,
   AlertCircle,
   Loader2,
+  FileText,
 } from "lucide-react"
 import { toast } from "sonner"
 import { Input } from "@/components/ui/input"
@@ -59,6 +60,8 @@ import {
 import { cn } from "@/lib/utils"
 import { ApiError } from "@/lib/api"
 import { collectHits, makeSnippet, type SearchHit } from "@/lib/knowledge-search"
+import type { ResearchSection } from "@/lib/research"
+import { DocumentImport } from "@/components/knowledge-base/document-import"
 
 // ─── Confidence types ───
 type ConfidenceLevel = "confirmed" | "likely" | "review" | "missing"
@@ -72,6 +75,8 @@ interface Field {
   critical: boolean
   edited: boolean
   custom?: boolean
+  // Set when the value was accepted from an uploaded document.
+  sourceRef?: string
 }
 
 interface CatalogItem {
@@ -109,6 +114,9 @@ interface PoolCard {
   cabanas: boolean
   cabanaSurcharge: string
   otherInfo: string
+  conf?: string
+  src?: string | null
+  srcRef?: string
 }
 
 interface VenueCard {
@@ -116,6 +124,9 @@ interface VenueCard {
   name: string
   capacity: string
   description: string
+  conf?: string
+  src?: string | null
+  srcRef?: string
 }
 
 export interface Section {
@@ -184,6 +195,7 @@ const SOURCE_ICONS: Record<string, React.ReactNode> = {
   google: <MapPin className="w-3.5 h-3.5" />,
   tripadvisor: <Bookmark className="w-3.5 h-3.5" />,
   ota: <Tag className="w-3.5 h-3.5" />,
+  document: <FileText className="w-3.5 h-3.5" />,
 }
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -191,6 +203,17 @@ const SOURCE_LABELS: Record<string, string> = {
   google: "Google Business",
   tripadvisor: "TripAdvisor",
   ota: "OTA Listings",
+  document: "Uploaded document",
+}
+
+function SourceMark({ source, sourceRef }: { source: string | null; sourceRef?: string }) {
+  if (!source || source === "manual" || !SOURCE_ICONS[source]) return null
+  const label = source === "document" && sourceRef ? `From ${sourceRef}` : SOURCE_LABELS[source]
+  return (
+    <span title={label} aria-label={label} className="text-muted-foreground">
+      {SOURCE_ICONS[source]}
+    </span>
+  )
 }
 
 const CONF_CONFIG = {
@@ -810,11 +833,13 @@ function Highlighted({ text, query }: { text: string; query: string }) {
 
 // ─── Knowledge Base Tab ───
 export function KnowledgeBaseTab({
-  data, 
-  setData, 
+  hotelId,
+  data,
+  setData,
   onScrapeComplete,
   focusSectionId,
-}: { 
+}: {
+  hotelId: string
   data: PropertyData;
   setData: React.Dispatch<React.SetStateAction<PropertyData>>;
   onScrapeComplete: (query: string, signal?: AbortSignal) => Promise<void>
@@ -961,7 +986,7 @@ export function KnowledgeBaseTab({
               ...s,
               fields: s.fields?.map((f) =>
                 f.key === fieldKey
-                  ? { ...f, value: editValue, confidence: editValue ? "confirmed" : "missing", edited: true, source: "manual" }
+                  ? { ...f, value: editValue, confidence: editValue ? "confirmed" : "missing", edited: true, source: "manual", sourceRef: undefined }
                   : f
               ),
             }
@@ -981,7 +1006,7 @@ export function KnowledgeBaseTab({
     setSections((prev) =>
       prev.map((s) =>
         s.id === activeSec
-          ? { ...s, meta: s.meta?.map((m) => (m.key === key ? { ...m, value: val, confidence: val ? "confirmed" : "missing", edited: true, source: "manual" } : m)) }
+          ? { ...s, meta: s.meta?.map((m) => (m.key === key ? { ...m, value: val, confidence: val ? "confirmed" : "missing", edited: true, source: "manual", sourceRef: undefined } : m)) }
           : s
       )
     )
@@ -1254,6 +1279,18 @@ export function KnowledgeBaseTab({
           )}
         </div>
 
+        {!searching && activeSec === "overview" && (
+          <AutoFillCard onScrapeComplete={onScrapeComplete} hasData={hasData} />
+        )}
+        {/* Mounted outside the section view so an upload in progress isn't
+            dropped by re-renders; the card itself only shows on Overview. */}
+        <DocumentImport
+          hotelId={hotelId}
+          sections={sections as unknown as ResearchSection[]}
+          onApply={(next) => setSections(next as unknown as Section[])}
+          showCard={!searching && activeSec === "overview"}
+        />
+
         {searching ? (
           /* Search results */
           <div className="space-y-4 animate-in fade-in duration-200">
@@ -1340,10 +1377,6 @@ export function KnowledgeBaseTab({
           </div>
         ) : (
           <>
-        {activeSec === "overview" && (
-          <AutoFillCard onScrapeComplete={onScrapeComplete} hasData={hasData} />
-        )}
-
         {sec && (
           <Card id={`kb-section-${sec.id}`} className={cn("scroll-mt-6 transition-all duration-500", flashId === `kb-section-${sec.id}` && "ring-2 ring-primary/40")}>
             <CardHeader className="pb-2">
@@ -1407,11 +1440,7 @@ export function KnowledgeBaseTab({
                             </div>
                             <div className="shrink-0 flex items-center gap-1.5">
                               <ConfidenceBadge level={field.confidence} />
-                              {field.source && field.source !== "manual" && SOURCE_ICONS[field.source] && (
-                                <span title={SOURCE_LABELS[field.source]} className="text-muted-foreground">
-                                  {SOURCE_ICONS[field.source]}
-                                </span>
-                              )}
+                              <SourceMark source={field.source} sourceRef={field.sourceRef} />
                             </div>
                           </div>
                         )
@@ -1445,6 +1474,7 @@ export function KnowledgeBaseTab({
                         ))}
                         <div className="flex items-center gap-1.5 pb-1.5">
                           {item.conf && item.name && <ConfidenceBadge level={item.conf as ConfidenceLevel} small />}
+                          {item.src === "document" && <SourceMark source="document" sourceRef={item.srcRef as string | undefined} />}
                           <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => {
                             updateCatalogItems((sec.items || []).filter((_, idx) => idx !== i))
                           }}>
@@ -1481,6 +1511,7 @@ export function KnowledgeBaseTab({
                           <div className="flex items-center gap-2">
                             <ChevronRight className={cn("w-4 h-4 text-muted-foreground transition-transform", isExpanded && "rotate-90")} />
                             <span className="font-medium text-sm">{pool.name || "Untitled Pool"}</span>
+                            {pool.src === "document" && <SourceMark source="document" sourceRef={pool.srcRef} />}
                             {pool.poolType && (
                               <Badge variant="secondary" className="text-[10px] capitalize">{pool.poolType}</Badge>
                             )}
@@ -1720,11 +1751,7 @@ export function KnowledgeBaseTab({
                           </div>
                           <div className="shrink-0 flex items-center gap-1.5 pt-0.5">
                             {field.value && <ConfidenceBadge level={field.confidence} />}
-                            {field.source && field.source !== "manual" && SOURCE_ICONS[field.source] && (
-                              <span title={SOURCE_LABELS[field.source]} className="text-muted-foreground">
-                                {SOURCE_ICONS[field.source]}
-                              </span>
-                            )}
+                            <SourceMark source={field.source} sourceRef={field.sourceRef} />
                             {field.custom && (
                               <Button 
                                 variant="ghost" 
@@ -1763,6 +1790,7 @@ export function KnowledgeBaseTab({
                           <div className="flex items-center gap-2">
                             <ChevronRight className={cn("w-4 h-4 text-muted-foreground transition-transform", isExpanded && "rotate-90")} />
                             <span className="font-medium text-sm">{venue.name || "Untitled Venue"}</span>
+                            {venue.src === "document" && <SourceMark source="document" sourceRef={venue.srcRef} />}
                             {venue.capacity && (
                               <Badge variant="secondary" className="text-[10px]">{venue.capacity}</Badge>
                             )}
@@ -1893,11 +1921,7 @@ export function KnowledgeBaseTab({
                             </div>
                             <div className="shrink-0 flex items-center gap-1.5 pt-0.5">
                               {field.value && <ConfidenceBadge level={field.confidence} />}
-                              {field.source && field.source !== "manual" && SOURCE_ICONS[field.source] && (
-                                <span title={SOURCE_LABELS[field.source]} className="text-muted-foreground">
-                                  {SOURCE_ICONS[field.source]}
-                                </span>
-                              )}
+                              <SourceMark source={field.source} sourceRef={field.sourceRef} />
                               {field.custom && (
                                 <Button 
                                   variant="ghost" 
@@ -1994,11 +2018,7 @@ export function KnowledgeBaseTab({
                         </div>
                         <div className="shrink-0 flex items-center gap-1.5 pt-0.5">
                           {field.value && <ConfidenceBadge level={field.confidence} />}
-                          {field.source && field.source !== "manual" && SOURCE_ICONS[field.source] && (
-                            <span title={SOURCE_LABELS[field.source]} className="text-muted-foreground">
-                              {SOURCE_ICONS[field.source]}
-                            </span>
-                          )}
+                          <SourceMark source={field.source} sourceRef={field.sourceRef} />
                           {field.custom && (
                             <Button 
                               variant="ghost" 

@@ -22,6 +22,8 @@ export type ResearchField = {
   critical: boolean
   edited: boolean
   custom?: boolean
+  // Where an accepted document fact came from, e.g. "Handbook.pdf, p. 4".
+  sourceRef?: string
 }
 
 export type ResearchCatalogItem = {
@@ -43,6 +45,9 @@ export type ResearchPoolCard = {
   cabanas: boolean
   cabanaSurcharge: string
   otherInfo: string
+  conf?: string
+  src?: string | null
+  srcRef?: string
 }
 
 export type ResearchVenueCard = {
@@ -50,6 +55,9 @@ export type ResearchVenueCard = {
   name: string
   capacity: string
   description: string
+  conf?: string
+  src?: string | null
+  srcRef?: string
 }
 
 export type ResearchCatalogSchema = {
@@ -139,55 +147,9 @@ export async function researchProperty(
   )
 }
 
-/**
- * Splice a fresh research result into place, but keep operator-edited
- * field values. A field with `edited: true` on `existing` overrides the
- * matching field (by section.id + field.key) in `fresh`, with confidence
- * forced to "confirmed" so the badge reflects operator intent.
- *
- * Catalog items[], pool pools[], and venue venues[] are NOT merged —
- * those collections are replaced wholesale. Per-field merge would need
- * stable per-row IDs which the operator can't reliably edit today.
- */
-export function preserveEdits(
-  fresh: ResearchSection[],
-  existing: ResearchSection[],
-): ResearchSection[] {
-  const edits = new Map<string, ResearchField>()
-  for (const sec of existing) {
-    for (const list of [sec.fields, sec.meta]) {
-      if (!list) continue
-      for (const f of list) {
-        if (f.edited) edits.set(`${sec.id}/${f.key}`, f)
-      }
-    }
-  }
-  if (edits.size === 0) return fresh
-
-  const applyTo = (
-    sectionId: string,
-    list: ResearchField[] | undefined,
-  ): ResearchField[] | undefined => {
-    if (!list) return list
-    return list.map((f) => {
-      const e = edits.get(`${sectionId}/${f.key}`)
-      if (!e) return f
-      return {
-        ...f,
-        value: e.value,
-        confidence: "confirmed",
-        edited: true,
-        source: e.source ?? f.source,
-      }
-    })
-  }
-
-  return fresh.map((sec) => ({
-    ...sec,
-    fields: applyTo(sec.id, sec.fields),
-    meta: applyTo(sec.id, sec.meta),
-  }))
-}
+// The re-scan merge lives in its own import-free module so node tests can
+// load it.
+export { preserveEdits } from "./research-merge"
 
 // ───────────────── dev mock ─────────────────
 //

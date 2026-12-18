@@ -325,6 +325,7 @@ function KnowledgeBasePageInner() {
         {/* Content */}
         <div className="flex-1 overflow-auto bg-muted/30">
           <KnowledgeBaseTab
+            hotelId={hotelId}
             data={data}
             setData={setData}
             onScrapeComplete={handleScrapeComplete}
