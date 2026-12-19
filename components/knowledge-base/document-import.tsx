@@ -4,12 +4,15 @@
 // then review every fact before it goes into the editor. Accepting only
 // changes editor state; nothing is live until the operator clicks Save.
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
   AlertCircle,
   AlertTriangle,
   Check,
+  BookOpen,
   ChevronRight,
+  FileUp,
+  Pencil,
   FileText,
   Loader2,
   Upload,
@@ -48,6 +51,7 @@ import {
   buildReviewItems,
   defaultDecision,
   isBulkSelectable,
+  joinValues,
   willChange,
   type Candidate,
   type CellValue,
@@ -75,6 +79,8 @@ type Job = {
 
 const ACCEPT =
   ".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+const SingleDocument = createContext(false)
 
 export function DocumentImport({
   hotelId,
@@ -212,12 +218,12 @@ export function DocumentImport({
       [item.id]: { ...(prev[item.id] ?? defaultDecision(item)), ...patch } as Decision,
     }))
 
-  const selectAllNew = () =>
+  const selectAllNew = (selected: boolean) =>
     setDecisions((prev) => {
       const next = { ...prev }
       for (const item of items) {
         if (isBulkSelectable(item)) {
-          next[item.id] = { ...(prev[item.id] ?? defaultDecision(item)), selected: true } as Decision
+          next[item.id] = { ...(prev[item.id] ?? defaultDecision(item)), selected } as Decision
         }
       }
       return next
@@ -245,7 +251,7 @@ export function DocumentImport({
     <>
       {showCard && (
         <Card
-          className={cn("mb-5 transition-colors", dragging && "border-primary bg-primary/5")}
+          className={cn("mb-5 border-dashed py-0 transition-colors hover:border-primary/60", dragging && "border-primary bg-primary/5")}
           onDragOver={(e) => {
             e.preventDefault()
             setDragging(true)
@@ -258,14 +264,14 @@ export function DocumentImport({
           }}
         >
           <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
-                <FileText className="w-4 h-4 text-primary" />
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="size-10 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
+                <FileUp className="size-5 text-primary" />
               </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold text-foreground">Add from document</div>
+              <div className="min-w-36 flex-1">
+                <div className="text-sm font-semibold text-foreground">Import from documents</div>
                 <div className="text-xs text-muted-foreground">
-                  Upload PDF or Word files, like a guest handbook or fact sheet. You review every fact before it is added.
+                  Drop PDF or DOCX files here · Up to 30 MB each
                 </div>
               </div>
               <Button size="sm" className="gap-1.5" onClick={() => inputRef.current?.click()} disabled={running}>
@@ -290,14 +296,14 @@ export function DocumentImport({
 
       {/* Reading progress */}
       <Dialog open={phase === "reading"} onOpenChange={(open) => !open && requestClose()}>
-        <DialogContent className="sm:max-w-xl" showCloseButton={!running}>
+        <DialogContent className="max-h-[92dvh] grid-rows-[auto_minmax(0,1fr)_auto] bg-card sm:max-w-xl" showCloseButton={!running}>
           <DialogHeader>
-            <DialogTitle>Reading your documents</DialogTitle>
+            <DialogTitle>{running ? "Reading documents…" : doneCount ? "Ready for review" : "Upload unsuccessful"}</DialogTitle>
             <DialogDescription>
               {running
-                ? "This can take a minute or two for long files. Keep this window open."
+                ? "Keep this window open while we look for facts."
                 : doneCount > 0
-                  ? "Done. Review what was found before anything is added."
+                  ? `${doneCount} of ${jobs.length} files read · ${actionable.length} suggested changes`
                   : "No facts could be read from these files."}
             </DialogDescription>
           </DialogHeader>
@@ -325,31 +331,35 @@ export function DocumentImport({
 
       {/* Review */}
       <Dialog open={phase === "review"} onOpenChange={(open) => !open && requestClose()}>
-        <DialogContent className="flex max-h-[92vh] flex-col gap-0 p-0 sm:max-w-5xl">
-          <DialogHeader className="border-b border-border p-4 sm:p-6">
-            <DialogTitle className="px-6 sm:px-0">Review facts from your documents</DialogTitle>
-            <DialogDescription>
-              Choose what to add. Nothing is added unless you select it, and nothing reaches callers until you click Save.
-            </DialogDescription>
+
+        <DialogContent className="flex h-[calc(100dvh-1rem)] sm:h-[min(88dvh,800px)] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-[min(94vw,920px)]">
+          <DialogHeader className="flex-row items-center gap-3 bg-card px-4 py-4 pr-10 text-left sm:px-6 sm:pr-12">
+            <div className="hidden size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-primary sm:flex">
+              <FileText className="size-5" />
+            </div>
+            <div className="min-w-0">
+              <DialogTitle className="text-xl">Review suggestions</DialogTitle>
+              <DialogDescription className="mt-1 truncate text-xs" title={results.map((r) => r.fileName).join(", ")}>
+                {results.length === 1 ? results[0].fileName : `${results.length} documents`}
+              </DialogDescription>
+            </div>
           </DialogHeader>
-          <ReviewBody
-            jobs={jobs}
-            items={items}
-            sections={sections}
-            decisionOf={decisionOf}
-            setDecision={setDecision}
-          />
-          <DialogFooter className="flex-row flex-wrap items-center gap-2 border-t border-border p-4 sm:justify-between">
-            <Button variant="outline" size="sm" onClick={selectAllNew} disabled={!items.some(isBulkSelectable)}>
-              Select all new
-            </Button>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="whitespace-nowrap text-xs text-muted-foreground">{selectedCount} selected</span>
-              <Button variant="outline" onClick={requestClose}>
-                Cancel
-              </Button>
+          <SingleDocument.Provider value={results.length === 1}>
+            <ReviewBody
+              jobs={jobs}
+              items={items}
+              sections={sections}
+              decisionOf={decisionOf}
+              setDecision={setDecision}
+              selectAllNew={selectAllNew}
+            />
+          </SingleDocument.Provider>
+          <DialogFooter className="flex-wrap items-center border-t bg-card px-3 py-3 sm:justify-between sm:px-6">
+            <span className="text-xs text-muted-foreground">Save in the editor to make changes live.</span>
+            <div className="flex items-center gap-2">
+              <Button variant="ghost" onClick={requestClose}>Cancel</Button>
               <Button onClick={accept} disabled={selectedCount === 0}>
-                Add to knowledge base
+                Apply to editor <span aria-live="polite">({selectedCount})</span>
               </Button>
             </div>
           </DialogFooter>
@@ -422,7 +432,9 @@ function ReviewBody({
   sections,
   decisionOf,
   setDecision,
+  selectAllNew,
 }: {
+  selectAllNew: (selected: boolean) => void
   jobs: Job[]
   items: ReviewItem[]
   sections: ResearchSection[]
@@ -430,109 +442,151 @@ function ReviewBody({
   setDecision: (item: ReviewItem, patch: Partial<FieldDecision> | Partial<RowDecision>) => void
 }) {
   const problems = jobs.filter((j) => j.status === "failed" || (j.result?.warnings.length ?? 0) > 0)
-  const guest = items.filter((i) => !i.internal)
-  const internal = items.filter((i) => i.internal && i.status !== "same")
+  const changes = items.filter((i) => i.status !== "same")
+  const unchanged = items.filter((i) => !i.internal && i.status === "same")
+  const filters = {
+    Changes: changes,
+    New: changes.filter((i) => i.status === "new"),
+    Updates: changes.filter((i) => i.status === "conflict"),
+    Unchanged: unchanged,
+  }
+  const [filter, setFilter] = useState<keyof typeof filters>(changes.length ? "Changes" : "Unchanged")
+  const visible = filters[filter]
+  const bulk = visible.filter(isBulkSelectable)
+  const allSelected = bulk.every((i) => decisionOf(i).selected)
+  const guest = visible.filter((i) => !i.internal)
+  const internal = visible.filter((i) => i.internal)
   const bySection = sections
     .map((s) => ({ section: s, items: guest.filter((i) => i.sectionId === s.id) }))
     .filter((g) => g.items.length > 0)
   const titleOf = (id: string) => sections.find((s) => s.id === id)?.title ?? id
 
   return (
-    <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
-      {problems.length > 0 && (
-        <div className="space-y-2">
-          {problems.map((j) => (
-            <div key={j.id} className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-              <div className="font-semibold">{j.file.name}</div>
-              {j.error && <div>{j.error}</div>}
-              {j.result?.warnings.map((w) => <div key={w}>{w}</div>)}
-            </div>
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 border-b bg-card px-3 sm:px-6">
+        <div role="group" aria-label="Filter suggestions" className="flex max-w-full gap-3 overflow-x-auto sm:gap-4">
+          {(Object.keys(filters) as (keyof typeof filters)[]).map((key) => (
+            <button
+              key={key}
+              aria-pressed={filter === key}
+              onClick={() => setFilter(key)}
+              className={cn(
+                "flex items-center gap-1.5 border-b-2 py-2.5 text-xs font-semibold outline-offset-[-3px] sm:text-sm",
+                filter === key ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {key}
+              <span className={cn("rounded-md px-1.5 text-xs tabular-nums", filter === key ? "bg-accent" : "bg-muted")}>
+                {filters[key].length}
+              </span>
+            </button>
           ))}
         </div>
-      )}
-
-      {items.length === 0 && (
-        <div className="py-10 text-center text-sm text-muted-foreground">
-          No facts for guests were found in these files.
-        </div>
-      )}
-
-      {bySection.map(({ section, items: secItems }) => {
-        const open = secItems.filter((i) => i.status !== "same")
-        const same = secItems.filter((i) => i.status === "same")
-        return (
-          <section key={section.id} className="space-y-3">
-            <h3 className="text-sm font-semibold text-foreground">{section.title}</h3>
-            {open.map((item) => (
-              <ItemCard key={item.id} item={item} decision={decisionOf(item)} setDecision={setDecision} />
+        {bulk.length > 0 && (
+          <button onClick={() => selectAllNew(!allSelected)} className="py-2 text-xs font-semibold text-primary hover:underline">
+            {allSelected ? "Deselect" : "Select"} {bulk.length} new
+          </button>
+        )}
+      </div>
+      <div key={filter} className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3 [overflow-wrap:anywhere] sm:px-6 sm:py-5">
+        {problems.length > 0 && (
+          <div className="space-y-2">
+            {problems.map((j) => (
+              <div key={j.id} className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                <div className="font-semibold">{j.file.name}</div>
+                {j.error && <div>{j.error}</div>}
+                {j.result?.warnings.map((w) => <div key={w}>{w}</div>)}
+              </div>
             ))}
-            {same.length > 0 && <SameList items={same} />}
-          </section>
-        )
-      })}
-
-      {internal.length > 0 && (
-        <section className="space-y-3 rounded-lg border border-amber-300 bg-amber-50/60 p-3 sm:p-4">
-          <div>
-            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-amber-900">
-              <AlertTriangle className="w-4 h-4" />
-              Looks internal ({internal.length})
-            </h3>
-            <p className="mt-1 text-xs text-amber-800">
-              These look like staff-only details. The phone agent can say anything in the knowledge base to callers, so only add one if guests may hear it.
-            </p>
           </div>
-          {internal.map((item) => (
-            <ItemCard
-              key={item.id}
-              item={item}
-              sectionTitle={titleOf(item.sectionId)}
-              decision={decisionOf(item)}
-              setDecision={setDecision}
-            />
-          ))}
-        </section>
-      )}
-    </div>
+        )}
+
+        {visible.length === 0 && (
+          <div className="py-10 text-center text-sm text-muted-foreground">
+            {items.length ? "No suggestions in this view." : "No facts found in these files."}
+          </div>
+        )}
+
+        {bySection.map(({ section, items: secItems }) => {
+          const open = secItems.filter((i) => i.status !== "same")
+          const same = secItems.filter((i) => i.status === "same")
+          return (
+            <section key={section.id} className="space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{section.title}</h3>
+              {open.map((item) => (
+                <ItemCard key={item.id} item={item} decision={decisionOf(item)} setDecision={setDecision} />
+              ))}
+              {same.length > 0 && <SameList items={same} />}
+            </section>
+          )
+        })}
+
+        {internal.length > 0 && (
+          <section className="space-y-3 rounded-lg border border-amber-300 bg-amber-50/60 p-3 sm:p-4">
+            <div>
+              <h3 className="flex items-center gap-1.5 text-sm font-semibold text-amber-900">
+                <AlertTriangle className="w-4 h-4" />
+                Looks internal ({internal.length})
+              </h3>
+              <p className="mt-1 text-xs text-amber-800">
+                Only select details that callers may hear.
+              </p>
+            </div>
+            {internal.map((item) => (
+              <ItemCard
+                key={item.id}
+                item={item}
+                sectionTitle={titleOf(item.sectionId)}
+                decision={decisionOf(item)}
+                setDecision={setDecision}
+              />
+            ))}
+          </section>
+        )}
+      </div>
+    </>
   )
 }
 
 function SameList({ items }: { items: ReviewItem[] }) {
-  const [open, setOpen] = useState(false)
   return (
-    <div className="text-xs text-muted-foreground">
-      <button className="flex items-center gap-1 hover:text-foreground" onClick={() => setOpen((o) => !o)}>
-        <ChevronRight className={cn("w-3.5 h-3.5 transition-transform", open && "rotate-90")} />
-        {items.length} already in the knowledge base
-      </button>
-      {open && (
-        <ul className="mt-1.5 ml-5 space-y-1">
-          {items.map((i) => (
-            <li key={i.id}>
-              <span className="font-medium">{i.kind === "field" ? i.label : i.name}</span>
-              {i.kind === "field" && `: ${i.current}`}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <ul className="divide-y rounded-xl border bg-card text-sm">
+      {items.map((i) => (
+        <li key={i.id} className="px-4 py-3">
+          <span className="font-semibold">{i.kind === "field" ? i.label : i.name}</span>
+          {i.kind === "field" && <p>{i.current}</p>}
+          {(i.kind === "field" ? i.candidates : i.sources).map((c, index) => <SourceLine key={index} c={c} />)}
+        </li>
+      ))}
+    </ul>
   )
 }
 
 function SourceLine({ c }: { c: Candidate }) {
+  const single = useContext(SingleDocument)
+  const citation = (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <FileText className="size-3.5 shrink-0" />
+      <span className="truncate" title={c.fileName}>{single && c.quote ? "Source quote" : c.fileName}</span>
+      {c.location && <span className="shrink-0 max-w-[50%]">· {c.location}</span>}
+    </span>
+  )
   return (
-    <div className="mt-1 text-xs text-muted-foreground">
-      <span className="font-medium text-foreground/80">{c.fileName}</span>
-      {c.location && <span>, {c.location}</span>}
-      {c.quote && <span className="block italic break-words">“{c.quote}”</span>}
-      {c.quoteVerified === false && (
-        <span className="mt-0.5 flex items-center gap-1 text-amber-700 not-italic">
-          <AlertTriangle className="w-3 h-3" />
-          Couldn&apos;t find this quote in the document. Check it before adding.
+    <div className="mt-2 min-w-0 text-xs text-muted-foreground">
+      {c.quote ? (
+        <details className="group/source">
+          <summary className="flex w-fit max-w-full cursor-pointer list-none items-center gap-1 hover:text-foreground [&::-webkit-details-marker]:hidden">
+            {citation}
+            <ChevronRight className="size-3.5 shrink-0 transition-transform group-open/source:rotate-90" />
+          </summary>
+          <blockquote className="mt-2 border-l-2 border-primary/40 pl-3 leading-relaxed">“{c.quote}”</blockquote>
+        </details>
+      ) : citation}
+      {c.quoteVerified !== true && (
+        <span className="mt-1 flex items-start gap-1 text-amber-800 dark:text-amber-300">
+          <AlertTriangle className="size-3.5 shrink-0" />
+          {c.quoteVerified === false ? "Quote not found. Check the document." : "Scan or image · Quote unverified"}
         </span>
-      )}
-      {c.quoteVerified === null && (
-        <span className="mt-0.5 block">Read from a scan or image, so we couldn&apos;t double-check the quote.</span>
       )}
     </div>
   )
@@ -551,7 +605,7 @@ function ItemCard({
 }) {
   const selected = willChange(item, decision)
   return (
-    <div className={cn("rounded-lg border p-3 sm:p-4 bg-background", selected ? "border-primary" : "border-border")}>
+    <div className={cn("rounded-xl border p-3 sm:p-4 bg-card shadow-xs", selected ? "border-primary ring-1 ring-primary/15" : "border-border")}>
       {item.kind === "field" ? (
         <FieldReview item={item} sectionTitle={sectionTitle} d={decision as FieldDecision} set={(p) => setDecision(item, p)} />
       ) : (
@@ -576,12 +630,12 @@ function firstReason(item: ReviewItem): string {
 
 function StatusBadge({ item }: { item: ReviewItem }) {
   if (item.status === "conflict") {
-    return <Badge variant="outline" className="text-[10px] border-orange-300 text-orange-700">Different from current</Badge>
+    return <Badge variant="outline" className="border-transparent bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200">Update</Badge>
   }
   const isNewField = item.kind === "field" && !item.fieldKey
   const isNewRow = item.kind === "row" && !item.existingId
   return (
-    <Badge variant="secondary" className="text-[10px]">
+    <Badge variant="secondary" className="bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
       {isNewField ? "New field" : isNewRow ? "New item" : "New"}
     </Badge>
   )
@@ -597,16 +651,17 @@ function ChoiceGroup({
   allowAppend?: boolean
 }) {
   return (
-    <RadioGroup value={value} onValueChange={(v) => onChange(v as Choice)} className="flex flex-wrap gap-x-4 gap-y-1.5">
+    <RadioGroup value={value} onValueChange={(v) => onChange(v as Choice)} className="flex w-fit max-w-full flex-wrap gap-0.5 rounded-lg bg-muted p-0.5">
       {(
         [
           ["keep", "Keep current"],
           ["replace", "Replace"],
-          ...(allowAppend ? [["append", "Add to current"]] : []),
+          ...(allowAppend ? [["append", "Keep both"]] : []),
         ] as [Choice, string][]
       ).map(([v, label]) => (
-        <label key={v} className="flex items-center gap-1.5 text-xs cursor-pointer">
-          <RadioGroupItem value={v} />
+        <label key={v} className={cn("flex cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring", value === v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+          <RadioGroupItem value={v} className="sr-only" />
+          {value === v && <Check className="size-3.5 text-primary" />}
           {label}
         </label>
       ))}
@@ -623,19 +678,20 @@ function Alternatives({
   pick: number
   onPick: (i: number) => void
 }) {
+  const itemId = useId()
   if (candidates.length === 1) return <SourceLine c={candidates[0]} />
   return (
     <div className="mt-2">
-      <p className="text-xs text-muted-foreground mb-1.5">Your files say different things. Pick one:</p>
+      <p className="text-xs text-muted-foreground mb-1.5">Choose a source</p>
       <RadioGroup value={String(pick)} onValueChange={(v) => onPick(Number(v))} className="gap-2">
         {candidates.map((c, i) => (
-          <label key={i} className="flex items-start gap-2 rounded-md border border-border p-2 cursor-pointer">
-            <RadioGroupItem value={String(i)} className="mt-0.5" />
+          <div key={i} className="flex items-start gap-2 rounded-md border p-2">
+            <RadioGroupItem id={itemId + i} value={String(i)} className="mt-0.5" />
             <div className="min-w-0">
-              <div className="text-sm break-words">{displayValue(c.value)}</div>
+              <label htmlFor={itemId + i} className="cursor-pointer text-sm">{displayValue(c.value)}</label>
               <SourceLine c={c} />
             </div>
-          </label>
+          </div>
         ))}
       </RadioGroup>
     </div>
@@ -659,60 +715,73 @@ function FieldReview({
   set: (p: Partial<FieldDecision>) => void
 }) {
   const conflict = item.status === "conflict"
-  const editor = (
-    <Textarea
-      value={d.value}
-      rows={Math.min(4, Math.max(1, Math.ceil(d.value.length / 70)))}
-      className="min-h-0 text-sm"
-      onChange={(e) =>
-        set(conflict ? { value: e.target.value } : { value: e.target.value, selected: true })
-      }
-    />
-  )
+  const [editing, setEditing] = useState(false)
+  const edited = d.value !== String(item.candidates[d.pick].value)
   return (
-    <div>
-      <div className="flex items-start gap-2.5">
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
         {!conflict && (
           <Checkbox
-            className="mt-0.5"
             checked={d.selected}
             onCheckedChange={(v) => set({ selected: v === true })}
             aria-label={`Add ${item.label}`}
           />
         )}
-        <div className="flex-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-medium">{item.label}</span>
-            {sectionTitle && <span className="text-xs text-muted-foreground">in {sectionTitle}</span>}
-            <StatusBadge item={item} />
+        <h4 className="text-sm font-semibold">{item.label}</h4>
+        {sectionTitle && <span className="text-xs text-muted-foreground">in {sectionTitle}</span>}
+        <StatusBadge item={item} />
+        <button
+          className="ml-auto flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-primary"
+          aria-label={`${editing ? "Done editing" : "Edit"} ${item.label}`}
+          onClick={() => setEditing(!editing)}
+        >
+          {editing ? <Check className="size-3.5" /> : <Pencil className="size-3.5" />}
+          {editing ? "Done" : "Edit"}
+        </button>
+      </div>
+      <div className={cn("grid gap-2 text-sm", conflict && "sm:grid-cols-2")}>
+        {conflict && (
+          <div className="rounded-lg bg-muted/65 p-3">
+            <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+              <BookOpen className="size-3.5" /> Current knowledge base
+            </div>
+            <p className="whitespace-pre-wrap">{item.current}</p>
           </div>
+        )}
+        <div className={cn("min-w-0", conflict && "rounded-lg bg-blue-50/70 p-3 dark:bg-blue-950/40")}>
+          {(conflict || edited) && (
+            <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-blue-800 dark:text-blue-200">
+              <FileText className="size-3.5" /> {edited ? "Your edit" : "Document suggestion"}
+            </div>
+          )}
+          {editing ? (
+            <Textarea
+              autoFocus
+              aria-label={`Suggestion for ${item.label}`}
+              value={d.value}
+              rows={2}
+              className="min-h-0 rounded-lg text-sm"
+              onChange={(e) => set({ value: e.target.value, selected: !conflict || d.mode !== "keep" })}
+            />
+          ) : (
+            <p className="whitespace-pre-wrap">{d.value.trim() || "Enter a value to apply this suggestion."}</p>
+          )}
           <Alternatives
             candidates={item.candidates}
             pick={d.pick}
             onPick={(i) => set({ pick: i, value: String(item.candidates[i].value) })}
           />
-          {conflict ? (
-            <div className="mt-2 grid gap-2 sm:grid-cols-2">
-              <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground mb-1">Current</div>
-                <div className="rounded-md bg-muted/60 px-3 py-2 text-sm break-words">{item.current}</div>
-              </div>
-              <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground mb-1">From document</div>
-                {editor}
-              </div>
-              <div className="sm:col-span-2">
-                <ChoiceGroup
-                  value={d.mode}
-                  onChange={(mode) => set({ mode, selected: mode !== "keep" })}
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="mt-2">{editor}</div>
-          )}
         </div>
       </div>
+      {conflict && (
+        <ChoiceGroup
+          value={d.mode}
+          onChange={(mode) => set({ mode, selected: mode !== "keep" })}
+        />
+      )}
+      {d.mode === "append" && d.value.trim() && (
+        <p className="text-sm"><strong>Combined text</strong> · {joinValues(item.current, d.value.trim())}</p>
+      )}
     </div>
   )
 }
@@ -767,7 +836,7 @@ function RowReview({
                   <div className="space-y-1.5 min-w-0">
                     {cell.status === "conflict" && (
                       <div className="text-xs text-muted-foreground">
-                        Current: <span className="text-foreground">{displayValue(cell.current)}</span>
+                        Knowledge base · <span className="text-foreground">{displayValue(cell.current)}</span>
                       </div>
                     )}
                     {cell.candidates.length > 1 && (
@@ -777,6 +846,9 @@ function RowReview({
                         onPick={(i) => setCell(cell.column, { pick: i, value: cell.candidates[i].value })}
                       />
                     )}
+                    <div className="text-xs font-medium text-blue-800 dark:text-blue-200">
+                      {cd.value === cell.candidates[cd.pick].value ? "Document suggestion" : "Your edit"}
+                    </div>
                     <CellEditor cell={cell} value={cd.value} onChange={(value) => setCell(cell.column, { value })} />
                     {cell.status === "conflict" && (
                       <ChoiceGroup
@@ -831,5 +903,5 @@ function CellEditor({
       />
     )
   }
-  return <Input value={String(value)} onChange={(e) => onChange(e.target.value)} className="h-8 text-sm" />
+  return <Textarea aria-label={cell.label} rows={1} value={String(value)} onChange={(e) => onChange(e.target.value)} className="min-h-0 rounded-lg text-sm" />
 }
