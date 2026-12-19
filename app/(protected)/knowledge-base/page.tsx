@@ -219,7 +219,9 @@ function KnowledgeBasePageInner() {
       setTimeout(() => setSaveState((s) => (s === "saved" ? "idle" : s)), 3000)
     } catch (e) {
       setSaveError(
-        e instanceof ApiError
+        e instanceof ApiError && e.status === 413
+          ? "The server rejected the size of this knowledge base. Your edits are still here. Shorten long entries and save again."
+          : e instanceof ApiError
           ? `${e.status} ${e.message}`
           : e instanceof Error
             ? e.message

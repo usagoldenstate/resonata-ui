@@ -1,5 +1,6 @@
 "use client"
 
+import { checkKnowledgeWrite } from "./kb-limits"
 import { env } from "./env"
 import type { InformationalOutcome, ReasonCount } from "./informational-calls"
 import type { HotelLines } from "./product-lines"
@@ -117,9 +118,12 @@ async function send(
 }
 
 export async function api<T = unknown>(path: string, opts: Options = {}): Promise<T> {
+  const method = opts.method ?? "GET"
+  const body = opts.body !== undefined ? JSON.stringify(opts.body) : undefined
+  if (body !== undefined) checkKnowledgeWrite(method, path, body)
   const res = await send(path, {
-    method: opts.method ?? "GET",
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    method,
+    body,
     json: true,
     signal: opts.signal,
   })

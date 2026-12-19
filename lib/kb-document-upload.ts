@@ -4,6 +4,7 @@
 // (POST /api/v1/admin/hotels/{id}/knowledge/documents/extract). Events:
 // `progress` {done, total}, then one `result` or `error` {message}.
 
+import { documentTemplate } from "./kb-limits"
 import { ApiError, apiStreamForm } from "./api"
 import type { DocumentExtractResult } from "./kb-documents"
 import type { ResearchSection } from "./research"
@@ -31,7 +32,7 @@ export async function extractDocument(
 ): Promise<DocumentExtractResult> {
   const form = new FormData()
   form.append("file", file, file.name)
-  form.append("section_template", JSON.stringify(sections))
+  form.append("section_template", JSON.stringify(documentTemplate(sections)))
   let res: Response
   try {
     res = await apiStreamForm(
