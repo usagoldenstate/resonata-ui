@@ -4,7 +4,8 @@
 // then review every fact before it goes into the editor. Accepting only
 // changes editor state; nothing is live until the operator clicks Save.
 
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react"
+import { useAuth } from "@clerk/nextjs"
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   AlertCircle,
   AlertTriangle,
@@ -69,7 +70,7 @@ import type { ResearchSection } from "@/lib/research"
 
 type Job = {
   id: string
-  file: File
+  fileName: string
   status: "waiting" | "reading" | "done" | "failed" | "cancelled"
   done: number
   total: number
@@ -82,56 +83,133 @@ const ACCEPT =
 
 const SingleDocument = createContext(false)
 
-export function DocumentImport({
-  hotelId,
-  sections,
-  onApply,
-  showCard,
-}: {
+type DocumentImportProps = {
   hotelId: string
   sections: ResearchSection[]
   onApply: (next: ResearchSection[]) => void
   showCard: boolean
-}) {
+}
+
+type ReviewPosition = { filter: "Changes" | "New" | "Updates" | "Unchanged"; top: number }
+
+type Draft = {
+  position?: ReviewPosition
+  id: string
+  jobs: Job[]
+  decisions: Record<string, Decision>
+  baseline: Record<string, string>
+  selectedCount: number
+}
+
+// Recheck decisions against the current editor before resuming. A previously
+// blank field may now have a value, or a row may have different editable cells.
+function baselineOf(item: ReviewItem) {
+  return JSON.stringify(item.kind === "field"
+    ? [item.fieldKey, item.current, item.inMeta]
+    : [item.existingId, item.cells.map((c) => [c.column, c.type, c.current, c.status])])
+}
+
+function resultsOf(jobs: Job[]) {
+  return jobs.flatMap((j) => j.status === "done" && j.result
+    ? [{ fileName: j.result.document_name || j.fileName, result: j.result }]
+    : [])
+}
+
+function loadDrafts(prefix: string): Draft[] {
+  const drafts: Draft[] = []
+  try {
+    for (const key of Object.keys(window.sessionStorage)) {
+      if (!key.startsWith(prefix)) continue
+      try {
+        const draft = JSON.parse(window.sessionStorage.getItem(key) ?? "null")
+        if (draft?.id && prefix + draft.id === key && Array.isArray(draft.jobs) && draft.baseline && draft.decisions) {
+          drafts.push(draft)
+        }
+      } catch {
+        // A damaged entry must not prevent other drafts from loading.
+      }
+    }
+  } catch {
+    // Storage may be disabled. The review remains usable in memory.
+  }
+  return drafts
+}
+
+function removeDraft(key: string) {
+  try {
+    window.sessionStorage.removeItem(key)
+  } catch {
+    // Storage is unavailable.
+  }
+}
+
+export function DocumentImport(props: DocumentImportProps) {
+  const { sessionId } = useAuth()
+  if (!sessionId) return null
+  const storageKey = `resonata.document-drafts.v1.${sessionId}.${encodeURIComponent(props.hotelId)}:`
+  return <ImportWorkspace key={storageKey} storageKey={storageKey} {...props} />
+}
+
+function ImportWorkspace({
+  hotelId,
+  sections,
+  onApply,
+  showCard,
+  storageKey,
+}: DocumentImportProps & { storageKey: string }) {
+  const position = useRef<ReviewPosition | undefined>(undefined)
+  const [paused, setPaused] = useState(() => loadDrafts(storageKey))
+  const [activeId, setActiveId] = useState("")
+  const [discardId, setDiscardId] = useState<string | null>(null)
+  const [unsaved, setUnsaved] = useState<string[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
   const [phase, setPhase] = useState<"closed" | "reading" | "review">("closed")
   const [running, setRunning] = useState(false)
   const [decisions, setDecisions] = useState<Record<string, Decision>>({})
-  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   // Bumped on every new upload batch, hotel switch and unmount, so a late
   // response from an older batch is never applied.
   const runRef = useRef(0)
-  const [batchHotel, setBatchHotel] = useState<string | null>(null)
 
-  // Switching hotel or leaving the page stops the uploads and drops results.
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort()
-      runRef.current += 1
-      setJobs([])
-      setDecisions({})
-      setPhase("closed")
-      setRunning(false)
-      setConfirmDiscard(false)
-    }
-  }, [hotelId])
+  // The keyed workspace unmounts on hotel or session changes.
+  useEffect(() => () => {
+    abortRef.current?.abort()
+    runRef.current += 1
+  }, [])
 
-  const results = useMemo(
-    () =>
-      jobs
-        .filter((j) => j.status === "done" && j.result)
-        .map((j) => ({ fileName: j.result!.document_name || j.file.name, result: j.result! })),
-    [jobs],
-  )
+  const results = useMemo(() => resultsOf(jobs), [jobs])
   const items = useMemo(() => buildReviewItems(results, sections), [results, sections])
   const decisionOf = (item: ReviewItem) => decisions[item.id] ?? defaultDecision(item)
   const selectedCount = items.filter((i) => willChange(i, decisionOf(i))).length
   const actionable = items.filter((i) => i.status !== "same")
 
+  // Persist completed extractions only. Raw files stay in the upload loop.
+  const active = useMemo<Draft | null>(() => {
+    if (!activeId || running || !results.length || !actionable.length) return null
+    const baseline = Object.fromEntries(items.filter((i) => decisions[i.id]).map((i) => [i.id, baselineOf(i)]))
+    return { id: activeId, jobs, decisions, baseline, selectedCount }
+  }, [activeId, running, results.length, actionable.length, items, jobs, decisions, selectedCount])
+
+  const persist = useCallback((draft: Draft) => {
+    const key = storageKey + draft.id
+    try {
+      window.sessionStorage.setItem(key, JSON.stringify({ ...draft, position: position.current }))
+      setUnsaved((ids) => ids.includes(draft.id) ? ids.filter((id) => id !== draft.id) : ids)
+    } catch {
+      // Keep other imports intact if this one exceeds the tab's storage quota.
+      removeDraft(key)
+      setUnsaved((ids) => ids.includes(draft.id) ? ids : [...ids, draft.id])
+    }
+  }, [storageKey])
+
+  useEffect(() => {
+    if (active) persist(active)
+  }, [active, persist])
+
   const reset = () => {
+    setActiveId("")
     abortRef.current?.abort()
     abortRef.current = null
     runRef.current += 1
@@ -152,7 +230,7 @@ export function DocumentImport({
       const problem = checkDocumentFile(file)
       return {
         id: `${run}_${i}`,
-        file,
+        fileName: file.name,
         status: problem ? "failed" : "waiting",
         done: 0,
         total: 0,
@@ -163,20 +241,21 @@ export function DocumentImport({
       if (run !== runRef.current) return
       setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, ...patch } : j)))
     }
+    position.current = undefined
     setJobs(list)
-    setBatchHotel(hotel)
+    setActiveId(window.crypto.randomUUID())
     setDecisions({})
     setPhase("reading")
     setRunning(true)
 
-    for (const job of list) {
+    for (const [index, job] of list.entries()) {
       if (job.status !== "waiting") continue
       if (controller.signal.aborted || run !== runRef.current) break
       update(job.id, { status: "reading" })
       try {
         const result = await extractDocument(
           hotel,
-          job.file,
+          files[index],
           template,
           (done, total) => update(job.id, { done, total }),
           controller.signal,
@@ -204,12 +283,33 @@ export function DocumentImport({
     void start(Array.from(fileList))
   }
 
-  const hasUnreviewed = results.length > 0 && actionable.length > 0
   const requestClose = () => {
-    // Only the Cancel button stops an upload, not a stray click or Escape.
     if (running) return
-    if (hasUnreviewed) setConfirmDiscard(true)
-    else reset()
+    if (active) {
+      const draft = { ...active, position: position.current }
+      persist(draft)
+      setPaused((prev) => [draft, ...prev])
+    } else if (activeId) {
+      removeDraft(storageKey + activeId)
+    }
+    reset()
+  }
+
+  const resume = (draft: Draft) => {
+    const current = buildReviewItems(resultsOf(draft.jobs), sections)
+    const restored = Object.fromEntries(current
+      .filter((item) => draft.baseline[item.id] === baselineOf(item))
+      .map((item) => [item.id, draft.decisions[item.id]]))
+    position.current = draft.position
+    if (Object.keys(restored).length !== Object.keys(draft.decisions).length) {
+      position.current = undefined
+      toast.info("The knowledge base changed. Review the affected suggestions again.")
+    }
+    setPaused((prev) => prev.filter((d) => d.id !== draft.id))
+    setActiveId(draft.id)
+    setJobs(draft.jobs)
+    setDecisions(restored)
+    setPhase("review")
   }
 
   const setDecision = (item: ReviewItem, patch: Partial<FieldDecision> | Partial<RowDecision>) =>
@@ -230,25 +330,49 @@ export function DocumentImport({
     })
 
   const accept = () => {
-    if (batchHotel !== hotelId) {
-      reset()
-      return
-    }
     const full = Object.fromEntries(items.map((i) => [i.id, decisionOf(i)]))
     const { sections: next, applied } = applyDecisions(sections, items, full)
     if (applied > 0) {
       onApply(next)
+      removeDraft(storageKey + activeId)
       toast.success(
         `Added ${applied} ${applied === 1 ? "fact" : "facts"} to the editor. Check them, then click Save to make them live.`,
       )
+      reset()
+    } else {
+      toast.info("No changes applied. Check your selections.")
     }
-    reset()
   }
 
   const doneCount = jobs.filter((j) => j.status === "done").length
 
   return (
     <>
+      {showCard && paused.length > 0 && (
+        <div className="mb-4 divide-y rounded-xl border bg-card">
+          {paused.map((draft) => {
+            const names = resultsOf(draft.jobs).map((r) => r.fileName).join(", ")
+            return (
+              <div key={draft.id} className="flex flex-wrap items-center gap-3 p-4">
+                <div className="flex size-10 items-center justify-center rounded-xl bg-accent text-primary">
+                  <FileText className="size-5" />
+                </div>
+                <div className="min-w-36 flex-1">
+                  <div className="truncate text-sm font-semibold" title={names}>{names}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <Badge variant="secondary">In progress</Badge>
+                    {draft.selectedCount} selected · {unsaved.includes(draft.id) ? "This page only" : "Saved in this tab"}
+                  </div>
+                </div>
+                <div className="ml-auto flex items-center gap-1">
+                  <Button size="sm" variant="ghost" onClick={() => setDiscardId(draft.id)}>Discard</Button>
+                  <Button size="sm" variant="outline" onClick={() => resume(draft)}>Resume review</Button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
       {showCard && (
         <Card
           className={cn("mb-5 border-dashed py-0 transition-colors hover:border-primary/60", dragging && "border-primary bg-primary/5")}
@@ -295,7 +419,7 @@ export function DocumentImport({
       )}
 
       {/* Reading progress */}
-      <Dialog open={phase === "reading"} onOpenChange={(open) => !open && requestClose()}>
+      <Dialog key={phase === "closed" ? "idle" : "upload"} open={phase === "reading"} onOpenChange={(open) => !open && requestClose()}>
         <DialogContent className="max-h-[92dvh] grid-rows-[auto_minmax(0,1fr)_auto] bg-card sm:max-w-xl" showCloseButton={!running}>
           <DialogHeader>
             <DialogTitle>{running ? "Reading documents…" : doneCount ? "Ready for review" : "Upload unsuccessful"}</DialogTitle>
@@ -320,7 +444,7 @@ export function DocumentImport({
             ) : (
               <>
                 <Button variant="outline" onClick={requestClose}>
-                  Close
+                  {active ? "Finish later" : "Close"}
                 </Button>
                 {doneCount > 0 && <Button onClick={() => setPhase("review")}>Review results</Button>}
               </>
@@ -330,7 +454,7 @@ export function DocumentImport({
       </Dialog>
 
       {/* Review */}
-      <Dialog open={phase === "review"} onOpenChange={(open) => !open && requestClose()}>
+      <Dialog key={phase === "closed" ? "idle-review" : "review"} open={phase === "review"} onOpenChange={(open) => !open && requestClose()}>
 
         <DialogContent className="flex h-[calc(100dvh-1rem)] sm:h-[min(88dvh,800px)] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-[min(94vw,920px)]">
           <DialogHeader className="flex-row items-center gap-3 bg-card px-4 py-4 pr-10 text-left sm:px-6 sm:pr-12">
@@ -346,6 +470,7 @@ export function DocumentImport({
           </DialogHeader>
           <SingleDocument.Provider value={results.length === 1}>
             <ReviewBody
+              position={position}
               jobs={jobs}
               items={items}
               sections={sections}
@@ -355,9 +480,9 @@ export function DocumentImport({
             />
           </SingleDocument.Provider>
           <DialogFooter className="flex-wrap items-center border-t bg-card px-3 py-3 sm:justify-between sm:px-6">
-            <span className="text-xs text-muted-foreground">Save in the editor to make changes live.</span>
+            <span className="text-xs text-muted-foreground">{unsaved.includes(activeId) ? "Draft only available until you leave this page." : "Save in the editor to make changes live."}</span>
             <div className="flex items-center gap-2">
-              <Button variant="ghost" onClick={requestClose}>Cancel</Button>
+              <Button variant="ghost" onClick={requestClose}>{active ? "Finish later" : "Close"}</Button>
               <Button onClick={accept} disabled={selectedCount === 0}>
                 Apply to editor <span aria-live="polite">({selectedCount})</span>
               </Button>
@@ -366,20 +491,21 @@ export function DocumentImport({
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
+      <AlertDialog open={discardId !== null} onOpenChange={(open) => !open && setDiscardId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Close without adding?</AlertDialogTitle>
+            <AlertDialogTitle>Discard this import?</AlertDialogTitle>
             <AlertDialogDescription>
-              The facts found in your documents will be discarded. You can upload the files again later.
+              This removes the suggestions and edits in this draft. Your knowledge base stays unchanged.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep reviewing</AlertDialogCancel>
+            <AlertDialogCancel>Keep draft</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                setConfirmDiscard(false)
-                reset()
+                if (discardId) removeDraft(storageKey + discardId)
+                setPaused((prev) => prev.filter((d) => d.id !== discardId))
+                setDiscardId(null)
               }}
             >
               Discard
@@ -402,8 +528,8 @@ function JobRow({ job }: { job: Job }) {
         {(job.status === "waiting" || job.status === "cancelled") && (
           <FileText className="w-4 h-4 text-muted-foreground shrink-0" />
         )}
-        <span className="flex-1 min-w-0 truncate font-medium" title={job.file.name}>
-          {job.file.name}
+        <span className="flex-1 min-w-0 truncate font-medium" title={job.fileName}>
+          {job.fileName}
         </span>
         <span className="text-xs text-muted-foreground shrink-0">
           {job.status === "waiting" && "Waiting"}
@@ -427,6 +553,7 @@ function JobRow({ job }: { job: Job }) {
 }
 
 function ReviewBody({
+  position,
   jobs,
   items,
   sections,
@@ -434,6 +561,7 @@ function ReviewBody({
   setDecision,
   selectAllNew,
 }: {
+  position: React.RefObject<ReviewPosition | undefined>
   selectAllNew: (selected: boolean) => void
   jobs: Job[]
   items: ReviewItem[]
@@ -450,7 +578,16 @@ function ReviewBody({
     Updates: changes.filter((i) => i.status === "conflict"),
     Unchanged: unchanged,
   }
-  const [filter, setFilter] = useState<keyof typeof filters>(changes.length ? "Changes" : "Unchanged")
+  const listRef = useRef<HTMLDivElement>(null)
+  const [filter, setFilter] = useState<keyof typeof filters>(() => {
+    const saved = position.current?.filter
+    return saved && filters[saved]?.length ? saved : changes.length ? "Changes" : "Unchanged"
+  })
+  useLayoutEffect(() => {
+    if (listRef.current && position.current?.filter === filter) {
+      listRef.current.scrollTop = position.current.top
+    }
+  }, [filter, position])
   const visible = filters[filter]
   const bulk = visible.filter(isBulkSelectable)
   const allSelected = bulk.every((i) => decisionOf(i).selected)
@@ -469,7 +606,10 @@ function ReviewBody({
             <button
               key={key}
               aria-pressed={filter === key}
-              onClick={() => setFilter(key)}
+              onClick={() => {
+                if (key !== filter) position.current = { filter: key, top: 0 }
+                setFilter(key)
+              }}
               className={cn(
                 "flex items-center gap-1.5 border-b-2 py-2.5 text-xs font-semibold outline-offset-[-3px] sm:text-sm",
                 filter === key ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground",
@@ -488,12 +628,17 @@ function ReviewBody({
           </button>
         )}
       </div>
-      <div key={filter} className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3 [overflow-wrap:anywhere] sm:px-6 sm:py-5">
+      <div
+        key={filter}
+        ref={listRef}
+        onScroll={(event) => { position.current = { filter, top: event.currentTarget.scrollTop } }}
+        className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3 [overflow-wrap:anywhere] sm:px-6 sm:py-5"
+      >
         {problems.length > 0 && (
           <div className="space-y-2">
             {problems.map((j) => (
               <div key={j.id} className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                <div className="font-semibold">{j.file.name}</div>
+                <div className="font-semibold">{j.fileName}</div>
                 {j.error && <div>{j.error}</div>}
                 {j.result?.warnings.map((w) => <div key={w}>{w}</div>)}
               </div>
