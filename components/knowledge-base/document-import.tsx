@@ -52,6 +52,9 @@ import {
   buildReviewItems,
   defaultDecision,
   isBulkSelectable,
+  documentConflict,
+  needsVerification,
+  proposedText,
   joinValues,
   willChange,
   type Candidate,
@@ -90,7 +93,7 @@ type DocumentImportProps = {
   showCard: boolean
 }
 
-type ReviewPosition = { filter: "Changes" | "New" | "Updates" | "Unchanged"; top: number }
+type ReviewPosition = { filter: "Changes" | "New" | "Additions" | "Conflicts" | "Verify" | "Unchanged"; top: number }
 
 type Draft = {
   position?: ReviewPosition
@@ -105,8 +108,8 @@ type Draft = {
 // blank field may now have a value, or a row may have different editable cells.
 function baselineOf(item: ReviewItem) {
   return JSON.stringify(item.kind === "field"
-    ? [item.fieldKey, item.current, item.inMeta]
-    : [item.existingId, item.cells.map((c) => [c.column, c.type, c.current, c.status])])
+    ? [item.fieldKey, item.current, item.inMeta, item.candidates.map((c) => c.value)]
+    : [item.existingId, item.cells.map((c) => [c.column, c.type, c.current, c.status, c.candidates.map((v) => v.value)])])
 }
 
 function resultsOf(jobs: Job[]) {
@@ -574,8 +577,10 @@ function ReviewBody({
   const unchanged = items.filter((i) => !i.internal && i.status === "same")
   const filters = {
     Changes: changes,
-    New: changes.filter((i) => i.status === "new"),
-    Updates: changes.filter((i) => i.status === "conflict"),
+    New: changes.filter((i) => i.status === "new" && !documentConflict(i) && !isAddition(i)),
+    Additions: changes.filter(isAddition),
+    Conflicts: changes.filter((i) => documentConflict(i) || (i.status === "conflict" && !isAddition(i) && !needsVerification(i))),
+    Verify: changes.filter((i) => needsVerification(i) || i.internal),
     Unchanged: unchanged,
   }
   const listRef = useRef<HTMLDivElement>(null)
@@ -591,6 +596,16 @@ function ReviewBody({
   const visible = filters[filter]
   const bulk = visible.filter(isBulkSelectable)
   const allSelected = bulk.every((i) => decisionOf(i).selected)
+  // Include selections outside this filter in the final list preview.
+  const previews = new Map<string, string>()
+  for (const item of changes) {
+    if (item.kind !== "field" || !item.additive) continue
+    const decision = decisionOf(item) as FieldDecision
+    if (!willChange(item, decision)) continue
+    const key = destination(item)
+    const current = previews.get(key) ?? item.current
+    previews.set(key, proposedText({ ...item, current }, decision))
+  }
   const guest = visible.filter((i) => !i.internal)
   const internal = visible.filter((i) => i.internal)
   const bySection = sections
@@ -601,7 +616,7 @@ function ReviewBody({
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-x-3 border-b bg-card px-3 sm:px-6">
-        <div role="group" aria-label="Filter suggestions" className="flex max-w-full gap-3 overflow-x-auto sm:gap-4">
+        <div role="group" aria-label="Filter suggestions" className="flex max-w-full flex-wrap gap-x-3 sm:gap-x-4">
           {(Object.keys(filters) as (keyof typeof filters)[]).map((key) => (
             <button
               key={key}
@@ -659,7 +674,7 @@ function ReviewBody({
             <section key={section.id} className="space-y-3">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{section.title}</h3>
               {open.map((item) => (
-                <ItemCard key={item.id} item={item} decision={decisionOf(item)} setDecision={setDecision} />
+                <ItemCard key={item.id} item={item} previews={previews} decision={decisionOf(item)} setDecision={setDecision} />
               ))}
               {same.length > 0 && <SameList items={same} />}
             </section>
@@ -681,6 +696,7 @@ function ReviewBody({
               <ItemCard
                 key={item.id}
                 item={item}
+                previews={previews}
                 sectionTitle={titleOf(item.sectionId)}
                 decision={decisionOf(item)}
                 setDecision={setDecision}
@@ -699,6 +715,9 @@ function SameList({ items }: { items: ReviewItem[] }) {
       {items.map((i) => (
         <li key={i.id} className="px-4 py-3">
           <span className="font-semibold">{i.kind === "field" ? i.label : i.name}</span>
+          {i.kind === "field" && i.matchedLabel && i.matchedLabel !== i.label && (
+            <span className="ml-2 text-xs text-muted-foreground">Already in {i.matchedLabel}</span>
+          )}
           {i.kind === "field" && <p>{i.current}</p>}
           {(i.kind === "field" ? i.candidates : i.sources).map((c, index) => <SourceLine key={index} c={c} />)}
         </li>
@@ -727,23 +746,34 @@ function SourceLine({ c }: { c: Candidate }) {
           <blockquote className="mt-2 border-l-2 border-primary/40 pl-3 leading-relaxed">“{c.quote}”</blockquote>
         </details>
       ) : citation}
+      {c.citations?.map((source, index) => <SourceLine key={index} c={source} />)}
       {c.quoteVerified !== true && (
         <span className="mt-1 flex items-start gap-1 text-amber-800 dark:text-amber-300">
           <AlertTriangle className="size-3.5 shrink-0" />
-          {c.quoteVerified === false ? "Quote not found. Check the document." : "Scan or image · Quote unverified"}
+          {c.quoteVerified === false ? "Quote not found. Check the document." : "Couldn’t verify the quote. Check the original page."}
         </span>
       )}
     </div>
   )
 }
 
+function isAddition(item: ReviewItem) {
+  return item.kind === "field" && item.additive && !documentConflict(item)
+}
+
+function destination(item: FieldItem) {
+  return JSON.stringify([item.sectionId, item.fieldKey, item.inMeta])
+}
+
 function ItemCard({
   item,
+  previews,
   sectionTitle,
   decision,
   setDecision,
 }: {
   item: ReviewItem
+  previews: Map<string, string>
   sectionTitle?: string
   decision: Decision
   setDecision: (item: ReviewItem, patch: Partial<FieldDecision> | Partial<RowDecision>) => void
@@ -752,7 +782,7 @@ function ItemCard({
   return (
     <div className={cn("rounded-xl border p-3 sm:p-4 bg-card shadow-xs", selected ? "border-primary ring-1 ring-primary/15" : "border-border")}>
       {item.kind === "field" ? (
-        <FieldReview item={item} sectionTitle={sectionTitle} d={decision as FieldDecision} set={(p) => setDecision(item, p)} />
+        <FieldReview preview={previews.get(destination(item))} item={item} sectionTitle={sectionTitle} d={decision as FieldDecision} set={(p) => setDecision(item, p)} />
       ) : (
         <RowReview item={item} sectionTitle={sectionTitle} d={decision as RowDecision} set={(p) => setDecision(item, p)} />
       )}
@@ -774,8 +804,17 @@ function firstReason(item: ReviewItem): string {
 }
 
 function StatusBadge({ item }: { item: ReviewItem }) {
+  if (documentConflict(item)) {
+    return <Badge className="bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200">Document conflict</Badge>
+  }
+  if (needsVerification(item)) {
+    return <Badge className="bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200">Verify</Badge>
+  }
+  if (isAddition(item)) {
+    return <Badge className="bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200">Addition</Badge>
+  }
   if (item.status === "conflict") {
-    return <Badge variant="outline" className="border-transparent bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200">Update</Badge>
+    return <Badge className="bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200">Conflict</Badge>
   }
   const isNewField = item.kind === "field" && !item.fieldKey
   const isNewRow = item.kind === "row" && !item.existingId
@@ -827,8 +866,8 @@ function Alternatives({
   if (candidates.length === 1) return <SourceLine c={candidates[0]} />
   return (
     <div className="mt-2">
-      <p className="text-xs text-muted-foreground mb-1.5">Choose a source</p>
-      <RadioGroup value={String(pick)} onValueChange={(v) => onPick(Number(v))} className="gap-2">
+      <p className="text-xs text-muted-foreground mb-1.5">Sources disagree. Choose one to use.</p>
+      <RadioGroup aria-label="Document sources" value={pick < 0 ? "" : String(pick)} onValueChange={(v) => onPick(Number(v))} className="gap-2">
         {candidates.map((c, i) => (
           <div key={i} className="flex items-start gap-2 rounded-md border p-2">
             <RadioGroupItem id={itemId + i} value={String(i)} className="mt-0.5" />
@@ -850,42 +889,48 @@ function displayValue(v: CellValue | null | undefined): string {
 
 function FieldReview({
   item,
+  preview,
   sectionTitle,
   d,
   set,
 }: {
   item: FieldItem
+  preview?: string
   sectionTitle?: string
   d: FieldDecision
   set: (p: Partial<FieldDecision>) => void
 }) {
-  const conflict = item.status === "conflict"
+  const multiple = documentConflict(item)
+  const conflict = item.status === "conflict" && !item.additive && !multiple
+  const title = item.subject || (item.fieldKey === "petFee" ? "Pet fee" : item.label)
   const [editing, setEditing] = useState(false)
-  const edited = d.value !== String(item.candidates[d.pick].value)
+  const edited = d.value !== String(item.candidates[d.pick]?.value ?? "")
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        {!conflict && (
+        {!conflict && !multiple && (
           <Checkbox
             checked={d.selected}
             onCheckedChange={(v) => set({ selected: v === true })}
-            aria-label={`Add ${item.label}`}
+            aria-label={`Add ${title}`}
           />
         )}
-        <h4 className="text-sm font-semibold">{item.label}</h4>
+        <h4 className="text-sm font-semibold">{title}</h4>
+        {item.subject && <span className="text-xs text-muted-foreground">in {item.label}</span>}
         {sectionTitle && <span className="text-xs text-muted-foreground">in {sectionTitle}</span>}
         <StatusBadge item={item} />
         <button
           className="ml-auto flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-primary"
-          aria-label={`${editing ? "Done editing" : "Edit"} ${item.label}`}
+          aria-label={`${editing ? "Done editing" : "Edit"} ${title}`}
           onClick={() => setEditing(!editing)}
         >
           {editing ? <Check className="size-3.5" /> : <Pencil className="size-3.5" />}
           {editing ? "Done" : "Edit"}
         </button>
       </div>
-      <div className={cn("grid gap-2 text-sm", conflict && "sm:grid-cols-2")}>
-        {conflict && (
+      {item.scopeNote && <p className="text-xs text-amber-800 dark:text-amber-300">{item.scopeNote}</p>}
+      <div className={cn("grid gap-2 text-sm", (conflict || (multiple && item.current)) && "sm:grid-cols-2")}>
+        {(conflict || (multiple && item.current)) && (
           <div className="rounded-lg bg-muted/65 p-3">
             <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <BookOpen className="size-3.5" /> Current knowledge base
@@ -903,29 +948,57 @@ function FieldReview({
             <Textarea
               autoFocus
               aria-label={`Suggestion for ${item.label}`}
-              value={d.value}
+              value={multiple && !d.selected ? "" : d.value}
               rows={2}
               className="min-h-0 rounded-lg text-sm"
-              onChange={(e) => set({ value: e.target.value, selected: !conflict || d.mode !== "keep" })}
+              onChange={(e) => set({
+                value: e.target.value,
+                selected: !conflict || d.mode !== "keep",
+                ...(multiple ? { mode: item.additive ? "append" : "replace" } : {}),
+              })}
             />
-          ) : (
+          ) : multiple && (!edited || !d.selected) ? null : (
             <p className="whitespace-pre-wrap">{d.value.trim() || "Enter a value to apply this suggestion."}</p>
           )}
           <Alternatives
             candidates={item.candidates}
-            pick={d.pick}
-            onPick={(i) => set({ pick: i, value: String(item.candidates[i].value) })}
+            pick={multiple && (!d.selected || edited) ? -1 : d.pick}
+            onPick={(i) => {
+              setEditing(false)
+              set({ pick: i, value: String(item.candidates[i].value), mode: item.additive ? "append" : "replace", selected: true })
+            }}
           />
         </div>
       </div>
+      {multiple && (
+        <button
+          className={cn("flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium", !d.selected && "bg-muted")}
+          aria-pressed={!d.selected}
+          onClick={() => {
+            setEditing(false)
+            set({ selected: false, mode: "keep" })
+          }}
+        >
+          {!d.selected && <Check className="size-3.5" />}
+          {item.current ? "Keep current" : "Skip this fact"}
+        </button>
+      )}
       {conflict && (
         <ChoiceGroup
           value={d.mode}
           onChange={(mode) => set({ mode, selected: mode !== "keep" })}
         />
       )}
-      {d.mode === "append" && d.value.trim() && (
-        <p className="text-sm"><strong>Combined text</strong> · {joinValues(item.current, d.value.trim())}</p>
+      {item.additive && (item.current || preview) && (
+        <details className="rounded-lg bg-muted/60 px-3 py-2 text-xs">
+          <summary className="cursor-pointer font-medium">
+            {preview ? "Preview combined list" : "View existing list"} · Existing entries stay
+          </summary>
+          <p className="mt-2 whitespace-pre-wrap text-sm">{preview ?? item.current}</p>
+        </details>
+      )}
+      {!item.additive && d.selected && d.mode === "append" && d.value.trim() && (
+        <p className="text-sm"><strong>Combined text</strong> · {proposedText(item, d)}</p>
       )}
     </div>
   )
@@ -987,15 +1060,24 @@ function RowReview({
                     {cell.candidates.length > 1 && (
                       <Alternatives
                         candidates={cell.candidates}
-                        pick={cd.pick}
-                        onPick={(i) => setCell(cell.column, { pick: i, value: cell.candidates[i].value })}
+                        pick={cd.mode === "keep" ? -1 : cd.pick}
+                        onPick={(i) => setCell(cell.column, { pick: i, value: cell.candidates[i].value, mode: "replace" })}
                       />
                     )}
-                    <div className="text-xs font-medium text-blue-800 dark:text-blue-200">
-                      {cd.value === cell.candidates[cd.pick].value ? "Document suggestion" : "Your edit"}
-                    </div>
-                    <CellEditor cell={cell} value={cd.value} onChange={(value) => setCell(cell.column, { value })} />
-                    {cell.status === "conflict" && (
+                    {(cell.candidates.length === 1 || cd.mode !== "keep") && (
+                      <>
+                        <div className="text-xs font-medium text-blue-800 dark:text-blue-200">
+                          {cd.value === cell.candidates[cd.pick].value ? "Document suggestion" : "Your edit"}
+                        </div>
+                        <CellEditor cell={cell} value={cd.value} onChange={(value) => setCell(cell.column, { value })} />
+                      </>
+                    )}
+                    {cd.mode === "append" && (
+                      <p className="text-xs">Combined text · {joinValues(displayValue(cell.current), displayValue(cd.value))}</p>
+                    )}
+                    {cell.candidates.length > 1 && cell.status === "conflict" ? (
+                      <Button variant="outline" size="sm" onClick={() => setCell(cell.column, { mode: "keep" })}>Keep current</Button>
+                    ) : cell.status === "conflict" && (
                       <ChoiceGroup
                         value={cd.mode}
                         allowAppend={cell.type === "text"}

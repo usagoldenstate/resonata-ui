@@ -53,6 +53,7 @@ export type FieldItem = {
   sectionId: string
   subject?: string
   additive?: boolean
+  scopeNote?: string
   matchedLabel?: string
   fieldKey: string | null // null: a new field called `label`
   label: string
@@ -168,7 +169,7 @@ function cleanText(value: string) {
 const collections = new Set([
   "otherConveniences", "amenitiesDetails", "standard", "selectRooms", "byRequest",
   "walking", "under5mi", "fiveTo25", "regional", "shuttle", "rideshare", "airports",
-  "summer", "winter", "yearRound", "hkExtra", "otherOutdoor", "petRestrictions",
+  "summer", "winter", "yearRound", "adaPublic", "hkExtra", "otherOutdoor", "petRestrictions",
 ])
 
 function subjectOf(p: DocumentProposal): string | undefined {
@@ -182,11 +183,18 @@ function subjectOf(p: DocumentProposal): string | undefined {
 
 function comparable(key: string, raw: string) {
   const v = normalizeValue(raw)
+    .replace(/\b(?:complimentary|free of charge|at no charge)\b/g, "free")
+    .replace(/\b(?:check|pick)[ -](in|out|up)\b/g, (word) => word.replace(" ", "-"))
+    .replace(/\b(?:every day|each day)\b/g, "daily")
   switch (key) {
+    case "lateCout":
+      return v.replace(/^late check[- ]?out /, "")
     case "earlyCin":
       return v.replace(/^early check[- ]?in /, "")
     case "adaParking":
       return v.replace(/\(wheelchair\) /g, "").replace(/ available$/, "")
+    case "smoking":
+      return v.replace(/^(?:100% smoke-free property\. smoking is not permitted in guestrooms|smoking is not permitted anywhere on the property)$/, "smoke-free property")
     case "cards":
       return v.replace(/,? and /g, ", ").replace(/ accepted(?=\.|$)/g, "")
     case "petTypes":
@@ -202,7 +210,8 @@ function covered(key: string, current: string, value: string): boolean {
   if (!collections.has(key) && !["cards", "adaParking", "petTypes"].includes(key)) return false
   const parts = (s: string) => s.split(/[;\n]+|\.\s+/).map((x) => comparable(key, x)).filter(Boolean)
   const existing = new Set(parts(current))
-  return parts(value).length > 0 && parts(value).every((v) => existing.has(v))
+  const proposed = parts(value)
+  return proposed.length > 0 && proposed.every((v) => existing.has(v))
 }
 
 // Match a deposit across sections only if the amount and the complete terms
@@ -210,15 +219,18 @@ function covered(key: string, current: string, value: string): boolean {
 function depositTerms(text: string) {
   return normalizeValue(text).replace(/^(?:a )?damage deposit(?: of)?[: ]*/, "")
     .replace(/\bis collected\b/g, "collected").replace(/\band refunded\b/g, "refunded")
-    .replace(/[,.;]/g, "").replace(/check-out/g, "checkout").replace(/\s+/g, " ")
+    .replace(/[,.;](?!\d)/g, "").replace(/check-out/g, "checkout").replace(/\s+/g, " ")
 }
 
-function existingMatch(sections: ResearchSection[], label: string, value: string) {
-  const deposit = /damage deposit/i.test(label + " " + value)
+function existingMatch(sections: ResearchSection[], item: FieldItem, value: string) {
+  const deposit = /damage deposit/i.test(item.label + " " + value)
   for (const section of sections) {
     for (const f of [...(section.fields ?? []), ...(section.meta ?? [])]) {
       if (!f.value) continue
-      if (normalizeValue(label) === normalizeValue(f.label) && normalizeValue(value) === normalizeValue(f.value)) return f
+      if (normalizeValue(item.label) === normalizeValue(f.label) && normalizeValue(value) === normalizeValue(f.value)) {
+        // Generic labels like “Hours” can legitimately occur in unrelated sections.
+        if (section.id === item.sectionId || (!item.fieldKey && item.label.trim().split(/\s+/).length > 1)) return f
+      }
       if (!deposit) continue
       for (const sentence of f.value.split(/\.\s+|\n/)) {
         if (!/damage deposit/i.test(sentence)) continue
@@ -234,8 +246,26 @@ function existingMatch(sections: ResearchSection[], label: string, value: string
 // A repeated late-checkout summary can omit the request instructions. Require
 // identical time, price and availability, and reject new restrictions.
 function checkoutSummary(value: string) {
-  const match = normalizeValue(value).match(/^(?:(?:late check[- ]?out |(?:the )?front desk can hold a late check[- ]?out request )?until )([\d:]+[ap]m) (?:is available )?for (\$[\d.]+),? subject to availability(?:\. ask the front desk on the morning of departure)?$/)
-  return match && match[1] + " " + match[2]
+  const [policy, instructions, extra] = normalizeValue(value).split(/\.\s+/)
+  if (extra) return
+  if (instructions && !/^(?:ask (?:at )?(?:the )?front desk(?: on the morning of departure)?|request (?:through|at) (?:the )?front desk|(?:the )?front desk can hold a late check[- ]?out request)$/.test(instructions)) return
+  return policy
+    .replace(/^(?:late check[- ]?out |(?:the )?front desk can hold a late check[- ]?out request )?until /, "until ")
+    .replace(/ is available for /, " for ")
+    .replace(/, subject to availability$/, " subject to availability")
+    .match(/^until [\d:]+[ap]m for \$[\d.]+ subject to availability$/)?.[0]
+}
+
+// A scope qualifier warrants review without claiming two rates or limits disagree.
+function scopeNote(item: FieldItem, value: string) {
+  const current = normalizeValue(item.current)
+  const proposed = normalizeValue(value)
+  if (item.fieldKey === "selfPark" && /\bfree\b/.test(current) && /\bfree for registered guests\b/.test(proposed)
+      && !current.includes("registered guests")) return "Confirm who qualifies for free parking."
+  if (item.fieldKey === "petTypes" && proposed.includes("per room") && !current.includes("per room")
+      && comparable("petTypes", current).replace(/ allowed$/, "") === comparable("petTypes", proposed).replace(/ per room$/, "")) {
+    return "Confirm whether the pet limit applies per room."
+  }
 }
 
 function isEmptyCell(value: unknown): boolean {
@@ -250,6 +280,7 @@ function cellStatus(current: CellValue | null, candidates: Candidate[]): ReviewS
 function addCandidate(list: Candidate[], c: Candidate, key?: string): void {
   const found = list.find((x) => {
     if (normalizeValue(x.value) === normalizeValue(c.value)) return true
+    if (key && comparable(key, String(x.value)) === comparable(key, String(c.value))) return true
     if (key !== "lateCout") return false
     const summary = checkoutSummary(String(x.value))
     return summary && summary === checkoutSummary(String(c.value))
@@ -258,7 +289,9 @@ function addCandidate(list: Candidate[], c: Candidate, key?: string): void {
     list.push(c)
     return
   }
-  if (key === "lateCout" && String(c.value).length > String(found.value).length) {
+  if (key === "lateCout" && checkoutSummary(String(c.value)) &&
+      (/morning of departure/i.test(String(c.value)) ||
+       (!/morning of departure/i.test(String(found.value)) && String(c.value).length > String(found.value).length))) {
     const { citations, ...first } = found
     Object.assign(found, c, { citations: [first, ...(citations ?? [])] })
   } else {
@@ -271,6 +304,7 @@ export function documentConflict(item: ReviewItem) {
 }
 
 export function needsVerification(item: ReviewItem) {
+  if (item.kind === "field" && item.scopeNote) return true
   return allCandidates(item).some((c) => [c, ...(c.citations ?? [])].some((s) => s.quoteVerified !== true))
 }
 
@@ -383,14 +417,17 @@ export function buildReviewItems(files: FileResult[], sections: ResearchSection[
   // Statuses, once every proposal is in.
   for (const item of fields.values()) {
     const value = String(item.candidates[0].value)
-    const match = !item.internal && item.candidates.length === 1 && existingMatch(sections, item.label, value)
+    const match = !item.internal && item.candidates.length === 1 && existingMatch(sections, item, value)
     if (match) {
       item.status = "same"
       item.current = match.value
       item.matchedLabel = match.label
     } else if (!item.current) item.status = "new"
     else if (item.candidates.length === 1 && covered(item.fieldKey ?? "", item.current, entryText(item, value))) item.status = "same"
-    else item.status = "conflict"
+    else {
+      item.status = "conflict"
+      if (item.candidates.length === 1) item.scopeNote = scopeNote(item, value)
+    }
   }
   for (const item of rows.values()) {
     const section = sections.find((s) => s.id === item.sectionId)!
@@ -453,7 +490,7 @@ function allCandidates(item: ReviewItem): Candidate[] {
 
 /** Safe to accept in bulk: new, guest-facing, one reading, verified sources. */
 export function isBulkSelectable(item: ReviewItem): boolean {
-  if (item.internal || item.status !== "new") return false
+  if (item.internal || item.status !== "new" || (item.kind === "field" && item.additive)) return false
   if (needsVerification(item)) return false
   if (item.kind === "field") return item.candidates.length === 1
   return item.cells.every((c) => c.candidates.length === 1)
@@ -464,10 +501,14 @@ export function willChange(item: ReviewItem, d: Decision): boolean {
   if (item.status === "same") return false
   if (item.kind === "field") {
     const fd = d as FieldDecision
-    return fd.selected && fd.mode !== "keep" && fd.value.trim() !== ""
+    if (!fd.selected || fd.mode === "keep" || !fd.value.trim()) return false
+    return normalizeValue(proposedText(item, fd)) !== normalizeValue(item.current)
   }
   const rd = d as RowDecision
-  if (!rd.selected || item.cells.some((cell) => cell.candidates.length > 1 && cell.status === "new" && rd.cells[cell.column]?.mode === "keep")) return false
+  if (!rd.selected) return false
+  if (item.cells.some((cell) =>
+    cell.candidates.length > 1 && cell.status === "new" && rd.cells[cell.column]?.mode === "keep"
+  )) return false
   if (!item.existingId) return rd.name.trim() !== ""
   return Object.values(rd.cells).some((c) => c.mode !== "keep")
 }

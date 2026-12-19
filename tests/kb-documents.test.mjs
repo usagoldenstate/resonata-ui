@@ -239,3 +239,55 @@ test('a deposit already covered by another section is retained with its inspecti
   assert.equal(item.status,'same')
   assert.equal(item.matchedLabel,'Credit card policy')
 })
+
+test('late checkout retains request instructions and citations but separates different conditions', () => {
+  const s = sections()
+  s[0].fields.push(field('lateCout', 'Late Check-Out Policy', '.'))
+  const policy = 'Until 1:00 PM for $30, subject to availability.'
+  const extract = (summary) => buildReviewItems([file('Guide.pdf', [
+    prop({ page: 13, field: f('lateCout', 'Late Check-Out Policy', summary) }),
+    prop({ page: 1, field: f('lateCout', 'Late Check-Out Policy', policy + ' Ask the front desk on the morning of departure.') }),
+  ])], s)[0]
+  const item = extract(policy + ' Request through the front desk')
+  assert.equal(item.status, 'new')
+  assert.equal(documentConflict(item), false)
+  assert.match(item.candidates[0].value, /morning/)
+  const decision = { ...defaultDecision(item), selected: true }
+  const { sections: next } = applyDecisions(s, [item], { [item.id]: decision })
+  assert.equal(next[0].fields.at(-1).sourceRef, 'Guide.pdf, p. 1; Guide.pdf, p. 13')
+  assert.ok(documentConflict(extract(policy.replace('$30', '$35'))))
+  assert.ok(documentConflict(extract(policy + ' Weekdays only.')))
+})
+
+test('matching wording variants and scope differences have distinct treatment', () => {
+  const s = sections()
+  s[0].fields.push(
+    field('earlyCin', 'Early Check-In Policy', 'Early check-in may be available on request.'),
+    field('selfPark', 'Self-Parking', 'Free on-site parking.'),
+    field('petTypes', 'Types Allowed', 'Dogs and cats only welcome. Maximum of 2 pets allowed'),
+    field('cards', 'Accepted Cards', 'Visa, Mastercard, and debit cards accepted. Cash is not accepted.'),
+  )
+  const [early, parking, pets, cards] = buildReviewItems([file('Guide.pdf', [
+    prop({ field: f('earlyCin', 'Early Check-In Policy', 'May be available on request.') }),
+    prop({ field: f('selfPark', 'Self-Parking', 'Free for registered guests.') }),
+    prop({ field: f('petTypes', 'Types Allowed', 'Dogs and cats only. Maximum of 2 pets per room.') }),
+    prop({ field: f('cards', 'Accepted Cards', 'Visa, Mastercard and debit cards. Cash is not accepted.') }),
+  ])], s)
+  assert.equal(early.status, 'same')
+  assert.equal(cards.status, 'same')
+  assert.ok(needsVerification(parking) && needsVerification(pets))
+  assert.equal(defaultDecision(parking).mode, 'keep')
+})
+
+test('a conflicting new row cell has no implicit winner when another cell is edited', () => {
+  const s = sections()
+  const [item] = buildReviewItems([file('Guide.pdf', ['9 AM','11 AM'].map(hours =>
+    prop({ section_id: 'dining', row: { name: 'Lobby Cafe', values: { hours, reservations: true } } })
+  ))], s)
+  const decision = { ...defaultDecision(item), selected: true }
+  assert.ok(documentConflict(item))
+  assert.equal(willChange(item, decision), false)
+  decision.cells.hours = { mode: 'replace', pick: 1, value: '11 AM' }
+  const { sections: out } = applyDecisions(s, [item], { [item.id]: decision })
+  assert.equal(out[1].items.at(-1).hours, '11 AM')
+})
