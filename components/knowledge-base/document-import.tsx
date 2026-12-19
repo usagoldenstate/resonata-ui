@@ -659,7 +659,7 @@ function ChoiceGroup({
           ...(allowAppend ? [["append", "Keep both"]] : []),
         ] as [Choice, string][]
       ).map(([v, label]) => (
-        <label key={v} className={cn("flex cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring", value === v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+        <label key={v} className={cn("relative flex cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring", value === v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
           <RadioGroupItem value={v} className="sr-only" />
           {value === v && <Check className="size-3.5 text-primary" />}
           {label}
