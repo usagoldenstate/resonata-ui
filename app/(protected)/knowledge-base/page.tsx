@@ -26,7 +26,6 @@ import {
   KnowledgeBaseTab,
   emptyKnowledgeBase,
   defaultSections,
-  computeStats,
   type PropertyData,
   type Section,
   type Room,
@@ -194,7 +193,6 @@ function KnowledgeBasePageInner() {
         sections: mergedSections,
         rooms: fresh.rooms as Room[],
         sources: fresh.sources,
-        stats: computeStats(mergedSections),
         updatedAt: new Date(),
       }
     })

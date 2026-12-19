@@ -40,9 +40,24 @@ export type Attribution = {
   web?: { url: string; title?: string; excerpt?: string; at: string } | null
   source_url?: string | null
   edited?: boolean
+  // Why the researcher marked the value for review (one sentence).
+  review_reason?: string
+  // An operator confirmed this exact value. Server stamps who and when.
+  resolved?: Resolution
 }
 
-const metadata = new Set(["id", "conf", "src", "srcRef", "source_url", "web", "edited", "history", "citations"])
+export type Resolution = {
+  level: string
+  value: string
+  reason?: string
+  at?: string
+  author?: string
+  platform?: boolean
+  pending?: boolean
+}
+
+const metadata = new Set(["id", "conf", "src", "srcRef", "source_url", "web", "edited", "history",
+  "citations", "review_reason", "resolved"])
 const cells = (item: object) => Object.entries(item)
   .filter(([key, value]) => !metadata.has(key) &&
     (typeof value === "boolean" || (typeof value === "string" && value.trim())))
@@ -52,6 +67,55 @@ export function displayValue(item: object): string {
   return "id" in item
     ? cells(item).map(([key, value]) => key + ": " + value).join("\n")
     : String((item as { value?: string }).value ?? "")
+}
+
+// ─── Review status ───
+// The researcher's confidence stays stored as it is. The editor only flags
+// values an operator should look at, and the operator can confirm them.
+type Reviewable = Attribution & { value?: unknown; confidence?: string; conf?: string }
+
+const levelOf = (item: object) => {
+  const r = item as Reviewable
+  return "id" in item ? r.conf : r.confidence
+}
+
+/** Empty or whitespace-only. "No", "Free" and "Not applicable" are answers. */
+export function isMissing(field: { value?: unknown }): boolean {
+  return !String(field.value ?? "").trim()
+}
+
+const hasContent = (item: object) => "id" in item
+  ? cells(item).some(([, value]) => typeof value === "string")
+  : !isMissing(item as Reviewable)
+
+export function isResolved(item: object): boolean {
+  const r = (item as Reviewable).resolved
+  return !!r && r.value === displayValue(item)
+}
+
+export function needsReview(item: object): boolean {
+  return levelOf(item) === "review" && hasContent(item) && !isResolved(item)
+}
+
+export function weaklySourced(item: object): boolean {
+  return levelOf(item) === "likely" && hasContent(item) && !isResolved(item)
+}
+
+export function resolve<T extends object>(item: T): T {
+  const reason = (item as Reviewable).review_reason
+  return {
+    ...item,
+    resolved: { level: levelOf(item) ?? "", value: displayValue(item), ...(reason ? { reason } : {}), pending: true },
+  }
+}
+
+/** A rescan keeps a resolution while the value is unchanged, unless the
+ *  researcher now reports a conflict the operator never saw. */
+function keptResolution(before: object, fresh: object): Resolution | undefined {
+  const r = (before as Reviewable).resolved
+  if (!r || r.value !== displayValue(fresh)) return
+  if (levelOf(fresh) === "review" && r.level !== "review") return
+  return r
 }
 
 export function sources(item: object): Citation[] {
@@ -83,7 +147,8 @@ export function rescan<T extends object>(before: T | undefined, fresh: T): T {
   if (displayValue(before) === displayValue(fresh)) {
     const evidence = !(fresh as Attribution).web && old.web
       ? { web: old.web, source_url: old.web.url } : {}
-    return { ...fresh, ...evidence, history: old.history }
+    const resolved = keptResolution(before, fresh)
+    return { ...fresh, ...evidence, history: old.history, ...(resolved ? { resolved } : {}) }
   }
   return { ...fresh, history: revisions(before) }
 }
@@ -100,7 +165,8 @@ export function contribute(before: object, added: Citation[], append: string[] =
   const typing = added.every(c => c.kind === "manual" && !c.ref) &&
     existing.some(c => c.pending && c.kind === "manual" && !c.ref)
   return {
-    edited: true, web: undefined, source_url: undefined,
+    // An edit or accepted document value settles any open review.
+    edited: true, web: undefined, source_url: undefined, review_reason: undefined, resolved: undefined,
     citations: [...added, ...kept],
     history: typing ? (before as Attribution).history : revisions(before),
   }
@@ -109,7 +175,7 @@ export function contribute(before: object, added: Citation[], append: string[] =
 export function manualField<T extends { value: string }>(field: T, value: string): T {
   if (field.value === value) return field
   return {
-    ...field, value, confidence: value ? "confirmed" : "missing",
+    ...field, value, confidence: isMissing({ value }) ? "missing" : "confirmed",
     source: "manual", sourceRef: undefined,
     ...contribute(field, [{ kind: "manual", text: value, pending: true }]),
   }
@@ -120,5 +186,6 @@ export function manualRow<T extends object>(row: T, updates: Partial<T>): T {
     .filter(([key, value]) => value !== row[key as keyof T])
     .map(([column, value]): Citation => ({ kind: "manual", column, text: String(value), pending: true }))
   if (!edits.length) return row
-  return { ...row, ...updates, src: "manual", srcRef: undefined, ...contribute(row, edits) }
+  const conf = "conf" in row ? { conf: "confirmed" } : {}
+  return { ...row, ...updates, ...conf, src: "manual", srcRef: undefined, ...contribute(row, edits) }
 }

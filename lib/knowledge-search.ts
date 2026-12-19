@@ -1,4 +1,5 @@
 import type { Section } from "@/components/knowledge-base/knowledge-base-tab"
+import { isMissing, needsReview, weaklySourced } from "./kb-sources.ts"
 
 // ─── Knowledge Base Search ───
 //
@@ -115,4 +116,40 @@ export function makeSnippet(text: string, query: string, radius = 70): string {
   const start = Math.max(0, idx - radius)
   const end = Math.min(text.length, idx + query.length + radius)
   return (start > 0 ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "")
+}
+
+// ─── Attention filters ───
+// "Needs review" and "Weakly sourced" cover fields, catalog meta and catalog
+// rows (pools and venues carry no researcher confidence). "Missing" covers
+// fields and meta, the same set the sidebar counts.
+export type AttentionFilter = "review" | "weak" | "missing"
+
+export interface AttentionHit extends SearchHit {
+  reason?: string
+}
+
+export function collectAttention(sections: Section[], filter: AttentionFilter): AttentionHit[] {
+  const test: (item: object) => boolean = filter === "review" ? needsReview
+    : filter === "weak" ? weaklySourced : (f) => isMissing(f as { value?: unknown })
+  const out: AttentionHit[] = []
+  for (const s of sections) {
+    const push = (targetId: string, label: string, value: string, reason?: string) =>
+      out.push({ sectionId: s.id, sectionTitle: s.title, targetId, label, value, reason })
+    for (const f of s.fields || []) {
+      if (test(f)) push(`kb-${s.id}-${f.key}`, f.label, f.value, f.review_reason)
+    }
+    for (const m of s.meta || []) {
+      if (test(m)) push(`kb-${s.id}-meta-${m.key}`, m.label, m.value, m.review_reason)
+    }
+    if (filter === "missing" || s.type !== "catalog") continue
+    for (const item of s.items || []) {
+      if (!test(item)) continue
+      const cells = (s.schema || [])
+        .map((col) => [col.label, catalogText(item[col.key])] as const)
+        .filter(([, v]) => v.trim())
+      push(`kb-${s.id}-item-${item.id}`, String(item.name || s.itemLabel || "Item"),
+        cells.map(([label, v]) => `${label}: ${v}`).join(" · "), item.review_reason)
+    }
+  }
+  return out
 }

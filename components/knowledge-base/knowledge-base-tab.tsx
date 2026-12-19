@@ -55,10 +55,10 @@ import {
 } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 import { ApiError } from "@/lib/api"
-import { collectHits, makeSnippet, type SearchHit } from "@/lib/knowledge-search"
+import { collectAttention, collectHits, makeSnippet, type AttentionFilter, type SearchHit } from "@/lib/knowledge-search"
 import type { ResearchSection } from "@/lib/research"
-import { manualField, manualRow, type Attribution } from "@/lib/kb-sources"
-import { SourceMark } from "./source-mark"
+import { isMissing, manualField, manualRow, resolve, type Attribution } from "@/lib/kb-sources"
+import { ReviewMark, SourceMark } from "./source-mark"
 import { DocumentImport } from "@/components/knowledge-base/document-import"
 
 // ─── Confidence types ───
@@ -153,14 +153,6 @@ export interface PropertyData {
   sections: Section[]
   rooms: Room[]
   sources: Record<string, { count: number }>
-  stats: {
-    confirmed: number
-    likely: number
-    review: number
-    missing: number
-    critical: Field[]
-    generatedCount: number
-  }
   createdAt: Date
   updatedAt: Date
 }
@@ -186,13 +178,6 @@ const SECTION_ICONS: Record<string, React.ReactNode> = {
   nearby: <MapPin className="w-4 h-4" />,
   otherAmenities: <Sparkles className="w-4 h-4" />,
   agent: <Mic className="w-4 h-4" />,
-}
-
-const CONF_CONFIG = {
-  confirmed: { label: "Confirmed", variant: "default" as const, mark: "check" },
-  likely: { label: "Likely", variant: "secondary" as const, mark: "~" },
-  review: { label: "Review", variant: "outline" as const, mark: "!" },
-  missing: { label: "Missing", variant: "destructive" as const, mark: "?" },
 }
 
 const SCAN_STEPS = [
@@ -348,51 +333,6 @@ export function defaultSections(): Section[] {
       mk("regional", "25+ Miles (Regional)"),
     ]},
   ]
-}
-
-// Roll up confidence/source counts from sections so the header chips and
-// "critical missing" warning stay in sync with the current data.
-export function computeStats(sections: Section[]): PropertyData["stats"] {
-  const allFields = sections.flatMap((s) => [
-    ...(s.fields || []),
-    ...(s.meta || []),
-  ])
-  return {
-    confirmed: allFields.filter((f) => f.confidence === "confirmed").length,
-    likely: allFields.filter((f) => f.confidence === "likely").length,
-    review: allFields.filter((f) => f.confidence === "review").length,
-    missing: allFields.filter((f) => f.confidence === "missing").length,
-    critical: allFields.filter(
-      (f) => f.confidence === "missing" && f.critical,
-    ),
-    generatedCount: sections.filter((s) => s.generated).length,
-  }
-}
-
-// ─── Confidence Badge Component ───
-function ConfidenceBadge({ level, small = false }: { level: ConfidenceLevel; small?: boolean }) {
-  const config = CONF_CONFIG[level]
-  if (!config) return null
-
-  const variantClasses = {
-    confirmed: "bg-emerald-100 text-emerald-700 border-emerald-200",
-    likely: "bg-amber-100 text-amber-700 border-amber-200",
-    review: "bg-orange-100 text-orange-700 border-orange-200",
-    missing: "bg-red-100 text-red-700 border-red-200",
-  }
-
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 font-semibold rounded border",
-        variantClasses[level],
-        small ? "text-[10px] px-1.5 py-0.5" : "text-[11px] px-2 py-0.5"
-      )}
-    >
-      {level === "confirmed" && <Check className="w-2.5 h-2.5" />}
-      {config.label}
-    </span>
-  )
 }
 
 // ─── Auto-fill Card ───
@@ -861,6 +801,20 @@ export function KnowledgeBaseTab({
     ? sections.filter((s) => hitsBySection.has(s.id) || titleMatchIds.has(s.id))
     : []
 
+  // ── Attention filters ──
+  const [filter, setFilter] = useState<"all" | AttentionFilter>("all")
+  const attention = useMemo(
+    () => ({
+      review: collectAttention(sections, "review"),
+      weak: collectAttention(sections, "weak"),
+      missing: collectAttention(sections, "missing"),
+    }),
+    [sections],
+  )
+  const filtering = !searching && filter !== "all"
+  const filterHits = filter === "all" ? [] : attention[filter]
+  const filterSections = sections.filter((s) => filterHits.some((h) => h.sectionId === s.id))
+
   // ⌘K / Ctrl+K focuses the search box from anywhere on the tab.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1031,6 +985,18 @@ export function KnowledgeBaseTab({
     )
   }
 
+  // Confirm a flagged value as correct without changing it.
+  const resolveAt = (sectionId: string, group: "fields" | "meta" | "items", id: string) => {
+    setSections((prev) =>
+      prev.map((s) => {
+        if (s.id !== sectionId) return s
+        const list = (s[group] ?? []) as Array<{ key?: string; id?: string }>
+        const keyOf = (x: { key?: string; id?: string }) => (group === "items" ? x.id : x.key)
+        return { ...s, [group]: list.map((x) => (keyOf(x) === id ? resolve(x) : x)) }
+      }),
+    )
+  }
+
   // Pool section helpers
   const [expandedPools, setExpandedPools] = useState<Record<string, boolean>>({})
   
@@ -1131,9 +1097,9 @@ export function KnowledgeBaseTab({
     return SECTION_ICONS[s.id] || <Building2 className="w-4 h-4" />
   }
 
-  // Compute stats
+  // Required fields that are still empty
   const allFields = sections.flatMap((s) => [...(s.fields || []), ...(s.meta || [])])
-  const critMissing = allFields.filter((f) => f.confidence === "missing" && f.critical)
+  const critMissing = allFields.filter((f) => f.critical && isMissing(f))
 
   return (
     <div className="kb-editor flex h-full flex-col lg:flex-row">
@@ -1142,8 +1108,7 @@ export function KnowledgeBaseTab({
         <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide mb-2.5">Sections</div>
         <div className="flex gap-2 overflow-x-auto pb-2 lg:block lg:flex-1 lg:pb-0">
           {sections.map((s) => {
-            let miss = (s.fields || []).filter((f) => f.confidence === "missing").length
-            if (s.meta) miss += s.meta.filter((m) => m.confidence === "missing").length
+            const miss = [...(s.fields || []), ...(s.meta || [])].filter(isMissing).length
             const secHits = hitsBySection.get(s.id)?.length ?? 0
             const dimmed = searching && secHits === 0 && !titleMatchIds.has(s.id)
             return (
@@ -1251,7 +1216,44 @@ export function KnowledgeBaseTab({
           )}
         </div>
 
-        {!searching && activeSec === "overview" && (
+        {!searching && (
+          <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label="Filter fields">
+            {([
+              ["all", "All fields"],
+              ["review", "Needs review"],
+              ["weak", "Weakly sourced"],
+              ["missing", "Missing"],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={filter === id}
+                onClick={() => setFilter(id)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                  filter === id
+                    ? "border-primary bg-primary/10 text-primary"
+                    : "border-border text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >
+                {label}
+                {id !== "all" && (
+                  <span className={cn(
+                    "rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                    attention[id].length === 0 ? "bg-muted text-muted-foreground"
+                      : id === "review" ? "bg-orange-100 text-orange-700"
+                      : id === "weak" ? "bg-amber-100 text-amber-700"
+                      : "bg-red-100 text-red-600",
+                  )}>
+                    {attention[id].length}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!searching && !filtering && activeSec === "overview" && (
           <AutoFillCard onScrapeComplete={onScrapeComplete} hasData={hasData} />
         )}
         {/* Mounted outside the section view so an upload in progress isn't
@@ -1260,7 +1262,7 @@ export function KnowledgeBaseTab({
           hotelId={hotelId}
           sections={sections as unknown as ResearchSection[]}
           onApply={(next) => setSections(next as unknown as Section[])}
-          showCard={!searching && activeSec === "overview"}
+          showCard={!searching && !filtering && activeSec === "overview"}
         />
 
         {searching ? (
@@ -1347,6 +1349,58 @@ export function KnowledgeBaseTab({
               })
             )}
           </div>
+        ) : filtering ? (
+          /* Attention filter results */
+          <div className="space-y-4 animate-in fade-in duration-200">
+            <div className="px-1 text-sm text-muted-foreground">
+              {filterHits.length === 0
+                ? filter === "review" ? "Nothing needs review."
+                  : filter === "weak" ? "No weakly sourced values."
+                  : "No missing fields."
+                : <>
+                    <span className="font-semibold text-foreground">{filterHits.length}</span>
+                    {filterHits.length === 1 ? " field" : " fields"} across{" "}
+                    <span className="font-semibold text-foreground">{filterSections.length}</span>
+                    {filterSections.length === 1 ? " section" : " sections"}. Click one to open it.
+                  </>}
+            </div>
+            {filterSections.map((s) => (
+              <Card key={s.id} className="overflow-hidden py-0 gap-0">
+                <div className="flex items-center gap-2.5 px-5 py-3.5 bg-muted/40">
+                  <span className="text-primary">{renderSecIcon(s)}</span>
+                  <span className="text-sm font-semibold text-foreground flex-1">{s.title}</span>
+                </div>
+                <div className="divide-y divide-border border-t border-border">
+                  {filterHits.filter((h) => h.sectionId === s.id).map((h) => (
+                    <button
+                      key={h.targetId}
+                      onClick={() => {
+                        setActiveSec(h.sectionId)
+                        setFilter("all")
+                        setFlashId(h.targetId)
+                      }}
+                      className="w-full flex items-start gap-3 px-5 py-3 text-left hover:bg-primary/5 transition-colors group"
+                    >
+                      <span className="w-44 shrink-0 text-sm font-medium text-muted-foreground group-hover:text-foreground transition-colors">
+                        {h.label}
+                      </span>
+                      <span className="flex-1 min-w-0 text-sm text-foreground leading-relaxed break-words">
+                        {h.value.trim()
+                          ? makeSnippet(h.value, "")
+                          : <span className="italic text-muted-foreground/60">Not filled in yet</span>}
+                        {filter === "review" && (
+                          <span className="mt-1 block text-xs text-orange-700">
+                            {h.reason?.trim() || "Sources disagreed, looked out of date or were unclear."}
+                          </span>
+                        )}
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0 mt-0.5" />
+                    </button>
+                  ))}
+                </div>
+              </Card>
+            ))}
+          </div>
         ) : (
           <>
         {sec && (
@@ -1411,8 +1465,8 @@ export function KnowledgeBaseTab({
                               )}
                             </div>
                             <div className="shrink-0 flex items-center gap-1.5">
-                              <ConfidenceBadge level={field.confidence} />
-                              <SourceMark item={field} />
+                              <ReviewMark item={field} onResolve={() => resolveAt(sec.id, "meta", field.key)} />
+                              <SourceMark item={field} onResolve={() => resolveAt(sec.id, "meta", field.key)} />
                             </div>
                           </div>
                         )
@@ -1445,8 +1499,8 @@ export function KnowledgeBaseTab({
                           </div>
                         ))}
                         <div className="flex items-center gap-1.5 pb-1.5">
-                          {item.conf && !!item.name && <ConfidenceBadge level={item.conf as ConfidenceLevel} small />}
-                          <SourceMark item={item} />
+                          <ReviewMark item={item} onResolve={() => resolveAt(sec.id, "items", item.id)} />
+                          <SourceMark item={item} onResolve={() => resolveAt(sec.id, "items", item.id)} />
                           <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => {
                             updateCatalogItems((sec.items || []).filter((_, idx) => idx !== i))
                           }}>
@@ -1722,8 +1776,8 @@ export function KnowledgeBaseTab({
                             )}
                           </div>
                           <div className="shrink-0 flex items-center gap-1.5 pt-0.5">
-                            {field.value && <ConfidenceBadge level={field.confidence} />}
-                            <SourceMark item={field} />
+                            <ReviewMark item={field} onResolve={() => resolveAt(sec.id, "fields", field.key)} />
+                            <SourceMark item={field} onResolve={() => resolveAt(sec.id, "fields", field.key)} />
                             {field.custom && (
                               <Button 
                                 variant="ghost" 
@@ -1892,8 +1946,8 @@ export function KnowledgeBaseTab({
                               )}
                             </div>
                             <div className="shrink-0 flex items-center gap-1.5 pt-0.5">
-                              {field.value && <ConfidenceBadge level={field.confidence} />}
-                              <SourceMark item={field} />
+                              <ReviewMark item={field} onResolve={() => resolveAt(sec.id, "fields", field.key)} />
+                              <SourceMark item={field} onResolve={() => resolveAt(sec.id, "fields", field.key)} />
                               {field.custom && (
                                 <Button 
                                   variant="ghost" 
@@ -1988,8 +2042,8 @@ export function KnowledgeBaseTab({
                           )}
                         </div>
                         <div className="shrink-0 flex items-center gap-1.5 pt-0.5">
-                          {field.value && <ConfidenceBadge level={field.confidence} />}
-                          <SourceMark item={field} />
+                          <ReviewMark item={field} onResolve={() => resolveAt(sec.id, "fields", field.key)} />
+                          <SourceMark item={field} onResolve={() => resolveAt(sec.id, "fields", field.key)} />
                           {field.custom && (
                             <Button 
                               variant="ghost" 
@@ -2036,7 +2090,6 @@ export function emptyKnowledgeBase(): PropertyData {
     sections: defaultSections(),
     rooms: [{ name: "", desc: "", conf: "missing", src: null, pmsCode: "" }],
     sources: { website: { count: 0 }, google: { count: 0 }, tripadvisor: { count: 0 }, ota: { count: 0 } },
-    stats: { confirmed: 0, likely: 0, review: 0, missing: 0, critical: [], generatedCount: 0 },
     createdAt: now,
     updatedAt: now,
   }
