@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   applyDecisions,
+  previewChanges,
   buildReviewItems,
   defaultDecision,
   documentConflict,
@@ -290,4 +291,45 @@ test('a conflicting new row cell has no implicit winner when another cell is edi
   decision.cells.hours = { mode: 'replace', pick: 1, value: '11 AM' }
   const { sections: out } = applyDecisions(s, [item], { [item.id]: decision })
   assert.equal(out[1].items.at(-1).hours, '11 AM')
+})
+
+test('preview groups the final merged text and edited values without changing the editor', () => {
+  const s = sections()
+  s[0].fields.push(field('otherConveniences', 'Other Conveniences', 'ATM'))
+  const items = buildReviewItems([file('Guide.pdf', [
+    prop({ field: f('cin', 'Check-In Time', '4 PM') }),
+    prop({ field: f(null, 'Luggage', 'Free') }),
+    prop({ subject: 'Lost key', field: f('otherConveniences', 'Other Conveniences', 'Free') }),
+    prop({ subject: 'Quiet hours', field: f('otherConveniences', 'Other Conveniences', '10 PM to 7 AM') }),
+    prop({ section_id: 'dining', field: f('roomService', 'Room Service', '24 hours', true) }),
+  ])], s)
+  const decisions = Object.fromEntries(items.map(i => [i.id, { ...defaultDecision(i), selected: true }]))
+  decisions['g|checkin|new:luggage'].value = 'Free until 6 PM'
+  const { sections: next } = applyDecisions(s, items, decisions)
+  assert.deepEqual(previewChanges(s, next), [
+    { id: 'checkin', title: 'Check-in', changes: [
+      { label: 'Other Conveniences', before: 'ATM', after: 'ATM; Lost key: Free; Quiet hours: 10 PM to 7 AM' },
+      { label: 'Luggage', before: '', after: 'Free until 6 PM' },
+    ] },
+    { id: 'dining', title: 'Dining', changes: [{ label: 'Room Service', before: '', after: '24 hours' }] },
+  ])
+  assert.equal(s[0].fields.at(-1).value, 'ATM')
+  assert.deepEqual(previewChanges(s, s), [])
+})
+
+test('preview includes only changed cells and meaningful details of new cards', () => {
+  const s = sections()
+  const items = buildReviewItems([file('Guide.pdf', [
+    prop({ section_id: 'dining', row: { name: 'Rose Tavern', values: { hours: '5-10 PM', reservations: true } } }),
+    prop({ section_id: 'dining', row: { name: 'Cafe', values: { reservations: false } } }),
+    prop({ section_id: 'pool', row: { name: 'Spa Pool', values: { hours: '8-9' } } }),
+  ])], s)
+  const decisions = Object.fromEntries(items.map(i => [i.id, { ...defaultDecision(i), selected: true }]))
+  const { sections: next } = applyDecisions(s, items, decisions)
+  const [dining, pool] = previewChanges(s, next)
+  assert.deepEqual(dining.changes, [
+    { label: 'Rose Tavern · Reservations', before: 'No', after: 'Yes' },
+    { label: 'Cafe', before: '', after: 'Reservations · No' },
+  ])
+  assert.deepEqual(pool.changes, [{ label: 'Spa Pool', before: '', after: 'Hours · 8-9' }])
 })

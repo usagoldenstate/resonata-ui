@@ -643,6 +643,60 @@ export function applyDecisions(
   return { sections: next, applied }
 }
 
+export type PreviewGroup = {
+  id: string
+  title: string
+  changes: { label: string; before: string; after: string }[]
+}
+
+function previewValue(value: unknown): string {
+  if (typeof value === "boolean") return value ? "Yes" : "No"
+  return typeof value === "string" ? cleanText(value) : ""
+}
+
+// Compare the actual editor snapshots, so multiple additions to one field
+// produce one final value and unselected columns never appear in the diff.
+export function previewChanges(before: ResearchSection[], after: ResearchSection[]): PreviewGroup[] {
+  const groups: PreviewGroup[] = []
+  for (const section of after) {
+    const previous = before.find((s) => s.id === section.id)
+    if (!previous || previous === section) continue
+    const changes: PreviewGroup["changes"] = []
+    for (const list of ["fields", "meta"] as const) {
+      for (const field of section[list] ?? []) {
+        const old = previous[list]?.find((f) => f.key === field.key)
+        if (old === field || old?.value === field.value) continue
+        changes.push({ label: field.label, before: previewValue(old?.value), after: field.value })
+      }
+    }
+
+    const nameKey = nameKeyOf(section)
+    const columns = Object.entries(columnsOf(section))
+    const previousRows = new Map(rowsOf(previous).map((row) => [row.id, row]))
+    for (const row of rowsOf(section)) {
+      const old = previousRows.get(row.id)
+      if (old === row) continue
+      const name = previewValue(row[nameKey])
+      const isNew = !old || isBlankRow(old, nameKey, columns.map(([key]) => key))
+      const details: string[] = []
+      for (const [key, column] of columns) {
+        const value = previewValue(row[key])
+        if (isNew) {
+          // New pool cards initialize every unmentioned toggle to false.
+          if (value && !(section.type === "pool" && row[key] === false)) {
+            details.push(column.label + " · " + value)
+          }
+        } else if (old[key] !== row[key]) {
+          changes.push({ label: name + " · " + column.label, before: previewValue(old[key]), after: value })
+        }
+      }
+      if (isNew) changes.push({ label: name, before: "", after: details.join("\n") || name })
+    }
+    if (changes.length) groups.push({ id: section.id, title: section.title, changes })
+  }
+  return groups
+}
+
 function newRow(section: ResearchSection, id: string): AnyRow {
   if (section.type === "pool") {
     return {

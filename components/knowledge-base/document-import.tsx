@@ -7,6 +7,8 @@
 import { useAuth } from "@clerk/nextjs"
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
+  ArrowLeft,
+  ArrowRight,
   AlertCircle,
   AlertTriangle,
   Check,
@@ -49,6 +51,8 @@ import {
 import { cn } from "@/lib/utils"
 import {
   applyDecisions,
+  previewChanges,
+  type PreviewGroup,
   buildReviewItems,
   defaultDecision,
   isBulkSelectable,
@@ -166,6 +170,12 @@ function ImportWorkspace({
   const [discardId, setDiscardId] = useState<string | null>(null)
   const [unsaved, setUnsaved] = useState<string[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
+  const [preview, setPreview] = useState<{
+    original: ResearchSection[]
+    next: ResearchSection[]
+    groups: PreviewGroup[]
+    internal: number
+  } | null>(null)
   const [phase, setPhase] = useState<"closed" | "reading" | "review">("closed")
   const [running, setRunning] = useState(false)
   const [decisions, setDecisions] = useState<Record<string, Decision>>({})
@@ -212,6 +222,7 @@ function ImportWorkspace({
   }, [active, persist])
 
   const reset = () => {
+    setPreview(null)
     setActiveId("")
     abortRef.current?.abort()
     abortRef.current = null
@@ -332,19 +343,29 @@ function ImportWorkspace({
       return next
     })
 
-  const accept = () => {
+  const openPreview = () => {
     const full = Object.fromEntries(items.map((i) => [i.id, decisionOf(i)]))
-    const { sections: next, applied } = applyDecisions(sections, items, full)
-    if (applied > 0) {
-      onApply(next)
-      removeDraft(storageKey + activeId)
-      toast.success(
-        `Added ${applied} ${applied === 1 ? "fact" : "facts"} to the editor. Check them, then click Save to make them live.`,
-      )
-      reset()
-    } else {
-      toast.info("No changes applied. Check your selections.")
+    const { sections: next } = applyDecisions(sections, items, full)
+    const groups = previewChanges(sections, next)
+    if (!groups.length) {
+      toast.info("Your selections leave the knowledge base unchanged.")
+      return
     }
+    const internal = items.filter((i) => i.internal && willChange(i, full[i.id])).length
+    setPreview({ original: sections, next, groups, internal })
+  }
+
+  const accept = () => {
+    if (!preview) return
+    if (preview.original !== sections) {
+      setPreview(null)
+      toast.info("The knowledge base changed. Review your selections again.")
+      return
+    }
+    onApply(preview.next)
+    removeDraft(storageKey + activeId)
+    toast.success("Changes applied to the editor. Click Save to make them live.")
+    reset()
   }
 
   const doneCount = jobs.filter((j) => j.status === "done").length
@@ -465,31 +486,51 @@ function ImportWorkspace({
               <FileText className="size-5" />
             </div>
             <div className="min-w-0">
-              <DialogTitle className="text-xl">Review suggestions</DialogTitle>
+              <DialogTitle className="text-xl" aria-live="polite">
+                {preview ? "Preview changes" : "Review suggestions"}
+              </DialogTitle>
               <DialogDescription className="mt-1 truncate text-xs" title={results.map((r) => r.fileName).join(", ")}>
-                {results.length === 1 ? results[0].fileName : `${results.length} documents`}
+                {preview
+                  ? `Knowledge Base · ${preview.groups.length} ${preview.groups.length === 1 ? "section" : "sections"} · ${selectedCount} selected`
+                  : results.length === 1 ? results[0].fileName : `${results.length} documents`}
               </DialogDescription>
             </div>
           </DialogHeader>
-          <SingleDocument.Provider value={results.length === 1}>
-            <ReviewBody
-              position={position}
-              jobs={jobs}
-              items={items}
-              sections={sections}
-              decisionOf={decisionOf}
-              setDecision={setDecision}
-              selectAllNew={selectAllNew}
-            />
-          </SingleDocument.Provider>
+          {preview ? (
+            <PreviewBody groups={preview.groups} internal={preview.internal} />
+          ) : (
+            <SingleDocument.Provider value={results.length === 1}>
+              <ReviewBody
+                position={position}
+                jobs={jobs}
+                items={items}
+                sections={sections}
+                decisionOf={decisionOf}
+                setDecision={setDecision}
+                selectAllNew={selectAllNew}
+              />
+            </SingleDocument.Provider>
+          )}
           <DialogFooter className="flex-wrap items-center border-t bg-card px-3 py-3 sm:justify-between sm:px-6">
-            <span className="text-xs text-muted-foreground">{unsaved.includes(activeId) ? "Draft only available until you leave this page." : "Save in the editor to make changes live."}</span>
-            <div className="flex items-center gap-2">
-              <Button variant="ghost" onClick={requestClose}>{active ? "Finish later" : "Close"}</Button>
-              <Button onClick={accept} disabled={selectedCount === 0}>
-                Apply to editor <span aria-live="polite">({selectedCount})</span>
-              </Button>
-            </div>
+            <span className="text-xs text-muted-foreground">
+              {unsaved.includes(activeId) ? "Draft only available until you leave this page." : "Save in the editor to make changes live."}
+            </span>
+            {preview ? (
+              <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-2">
+                <Button variant="ghost" onClick={() => setPreview(null)}>
+                  <ArrowLeft /> Back to review
+                </Button>
+                {/* The preview button occupied this spot. Ignore the second click of a double-click. */}
+                <Button onClick={(event) => { if (event.detail < 2) accept() }}>Apply to editor</Button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-2">
+                <Button variant="ghost" onClick={requestClose}>{active ? "Finish later" : "Close"}</Button>
+                <Button onClick={openPreview} disabled={selectedCount === 0}>
+                  Preview changes <span aria-live="polite">({selectedCount})</span> <ArrowRight />
+                </Button>
+              </div>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -550,6 +591,64 @@ function JobRow({ job }: { job: Job }) {
           <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
           {w}
         </p>
+      ))}
+    </div>
+  )
+}
+
+function PreviewBody({ groups, internal }: { groups: PreviewGroup[]; internal: number }) {
+  const panel = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
+  return (
+    <div
+      ref={panel}
+      tabIndex={0}
+      aria-label="Knowledge Base changes"
+      role="region"
+      className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 [overflow-wrap:anywhere] sm:px-6 sm:py-5"
+    >
+      {internal > 0 && (
+        <p className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          {internal} selected {internal === 1 ? "item looks" : "items look"} internal. Confirm callers may hear these details.
+        </p>
+      )}
+      {groups.map(({ id, title, changes }) => (
+        <section key={id} className="space-y-2">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <BookOpen className="size-4 text-muted-foreground" />
+            {title}
+          </h3>
+          <div className="divide-y rounded-xl border bg-card shadow-xs">
+            {changes.map(({ label, before, after }, index) => {
+              const appended = !!before && after.startsWith(before) && after.length > before.length
+              return (
+                <div key={index} className="space-y-2 p-3 sm:p-4">
+                  <h4 className="flex items-center gap-2 text-sm font-medium">
+                    {label}
+                    {!before && <Badge className="bg-emerald-50 text-emerald-800">New</Badge>}
+                  </h4>
+                  <div className="grid gap-2 text-sm sm:grid-cols-2">
+                    <div className="min-w-0 rounded-lg bg-muted/65 p-3">
+                      <div className="mb-1 text-xs font-semibold text-muted-foreground">Before</div>
+                      {before ? <p className="whitespace-pre-wrap">{before}</p> : (
+                        <span className="text-muted-foreground">No existing value</span>
+                      )}
+                    </div>
+                    <div className="min-w-0 rounded-lg bg-emerald-50/75 p-3 dark:bg-emerald-950/30">
+                      <div className="mb-1 text-xs font-semibold text-emerald-800 dark:text-emerald-300">After</div>
+                      <p className="whitespace-pre-wrap">
+                        {appended ? (
+                          <>{before}<strong className="font-semibold text-emerald-900 dark:text-emerald-200">{after.slice(before.length)}</strong></>
+                        ) : after || "Empty"}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
       ))}
     </div>
   )
