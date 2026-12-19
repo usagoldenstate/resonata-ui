@@ -206,11 +206,15 @@ function KnowledgeBasePageInner() {
     setSaveError(null)
     try {
       const entries = sectionsToEntries(data.sections)
-      await api(`/api/v1/admin/hotels/${hotelId}/knowledge`, {
+      const saved = await api<KnowledgeEntry[]>(`/api/v1/admin/hotels/${hotelId}/knowledge`, {
         method: "PUT",
         body: { entries },
       })
-      setSavedEntriesJson(JSON.stringify(entries))
+      const stamped = new Map(saved.map(e => [e.topic, e.structured_content as Section]))
+      const sections = data.sections.map(s => stamped.get(s.id) ?? s)
+      setSavedEntriesJson(JSON.stringify(sectionsToEntries(sections)))
+      // Never replace edits made while the request was in flight.
+      setData(prev => prev.sections === data.sections ? { ...prev, sections } : prev)
       setSaveState("saved")
       // Ephemeral success flash — clear after a few seconds so repeated
       // saves can show the indicator again.

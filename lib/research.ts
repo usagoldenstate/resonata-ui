@@ -1,3 +1,4 @@
+import type { Attribution } from "./kb-sources"
 // LLM-powered Knowledge Base research. Calls the FastAPI research endpoint;
 // the operator's URL/property-name input goes in, a structured PropertyData-
 // shaped payload comes back. Owns the per-field "preserve manual edits"
@@ -13,7 +14,7 @@ import { api } from "./api"
 
 type ConfidenceLevel = "confirmed" | "likely" | "review" | "missing"
 
-export type ResearchField = {
+export type ResearchField = Attribution & {
   key: string
   label: string
   value: string
@@ -26,14 +27,14 @@ export type ResearchField = {
   sourceRef?: string
 }
 
-export type ResearchCatalogItem = {
+export type ResearchCatalogItem = Attribution & {
   id: string
   conf: string
   src: string | null
   [k: string]: unknown
 }
 
-export type ResearchPoolCard = {
+export type ResearchPoolCard = Attribution & {
   id: string
   name: string
   poolType: "outdoor" | "indoor" | "rooftop" | "heated" | "lap" | ""
@@ -50,7 +51,7 @@ export type ResearchPoolCard = {
   srcRef?: string
 }
 
-export type ResearchVenueCard = {
+export type ResearchVenueCard = Attribution & {
   id: string
   name: string
   capacity: string

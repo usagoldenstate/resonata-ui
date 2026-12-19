@@ -19,7 +19,7 @@ type Field = {
   custom?: boolean
 }
 
-type CatalogItem = Record<string, string | boolean | null | undefined>
+type CatalogItem = Record<string, unknown>
 
 type PoolCard = {
   name: string
@@ -144,7 +144,9 @@ export function sectionsToEntries(sections: Section[]): KnowledgeEntry[] {
   const entries: KnowledgeEntry[] = []
   sections.forEach((section, idx) => {
     const content = renderSectionContent(section)
-    if (!content) return
+    // Keep a cleared last field's history without adding text to the voice prompt.
+    if (!content && ![...(section.fields ?? []), ...(section.meta ?? [])]
+      .some(f => "history" in f && Array.isArray(f.history) && f.history.length)) return
     entries.push({
       topic: section.id,
       content,

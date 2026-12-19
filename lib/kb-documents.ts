@@ -1,9 +1,10 @@
 // "Add from document": compare facts read from uploaded files with the
 // editor's current sections (unsaved edits included) and merge the ones the
-// operator accepts. Pure, with type-only imports, so node tests can load it.
+// operator accepts. Pure, so node tests can load it.
 //
 // Backend shapes: schemas/kb_documents.py.
 
+import { contribute, documentSource, type Citation } from "./kb-sources.ts"
 import type {
   ResearchCatalogItem,
   ResearchField,
@@ -568,10 +569,14 @@ export function applyDecisions(
     if (item.kind === "field") {
       const fd = d as FieldDecision
       const picked = item.candidates[fd.pick] ?? item.candidates[0]
+      const append = item.additive || fd.mode === "append"
+      const value = fd.value.trim()
+      const citation = documentSource(append ? entryText(item, value) : value,
+        sourceRefOf(picked), value !== String(picked.value).trim())
       const props = {
         confidence: "confirmed" as const,
         edited: true,
-        source: "document",
+        source: citation.kind,
         sourceRef: sourceRefOf(picked),
       }
       update(item.sectionId, (s) => {
@@ -584,7 +589,7 @@ export function applyDecisions(
             [key]: list.map((f) =>
               f.key === item.fieldKey
                 ? {
-                    ...f, ...props,
+                    ...f, ...props, ...contribute(f, [citation], append ? [""] : []),
                     sourceRef: (item.additive || fd.mode === "append") && f.sourceRef
                       ? [f.sourceRef, props.sourceRef].join("; ") : props.sourceRef,
                     value: proposedText({ ...item, current: f.value }, fd),
@@ -600,6 +605,7 @@ export function applyDecisions(
           critical: false,
           custom: true,
           ...props,
+          citations: [citation],
         }
         return { ...s, [key]: [...list, field] }
       })
@@ -621,9 +627,29 @@ export function applyDecisions(
       let at = item.existingId ? rows.findIndex((r) => r.id === item.existingId) : -1
       for (const [col, c] of Object.entries(rd.cells)) {
         if (c.mode === "keep") continue
-        cells[col] = mergedCell(c.mode, at >= 0 ? rows[at][col] : undefined, c.value)
+        const current = at >= 0 ? rows[at][col] : undefined
+        const value = mergedCell(c.mode, current, c.value)
+        if (value !== current) cells[col] = value
       }
-      const marks = { conf: "confirmed", src: "document", srcRef }
+      if (at >= 0 && !Object.keys(cells).length) return s
+      const added: Citation[] = []
+      const append: string[] = []
+      for (const cell of item.cells) {
+        const choice = rd.cells[cell.column]
+        if (!choice || !Object.hasOwn(cells, cell.column)) continue
+        const picked = cell.candidates[choice.pick]
+        if (choice.mode === "append") append.push(cell.column)
+        added.push(documentSource(String(choice.value), sourceRefOf(picked),
+          choice.value !== picked.value, cell.column))
+      }
+      if (at < 0) {
+        added.push(documentSource(rd.name.trim(), sourceRefOf(item.sources[0]),
+          rd.name.trim() !== item.name.trim(), nameKey))
+      }
+      const marks = {
+        conf: "confirmed", src: added.every(c => c.kind === "manual") ? "manual" : "document", srcRef,
+        ...contribute(at >= 0 ? rows[at] : {}, added, append),
+      }
       let nextRows: AnyRow[]
       if (at >= 0) {
         nextRows = rows.map((r, i) => (i === at ? { ...r, ...cells, ...marks } : r))

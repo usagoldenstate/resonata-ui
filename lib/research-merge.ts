@@ -1,5 +1,5 @@
 // Merge used when a website re-scan lands on top of the editor's sections.
-// Kept free of runtime imports so node tests can load it directly.
+import { rescan } from "./kb-sources.ts"
 
 import type { ResearchField, ResearchSection } from "./research"
 
@@ -11,9 +11,8 @@ import type { ResearchField, ResearchSection } from "./research"
  *   confidence forced to "confirmed". If the fresh result dropped the field
  *   (or its whole section) it is added back.
  * - Custom sections the fresh result doesn't return are kept as they are.
- * - Catalog items, pools and venues accepted from a document (`src:
- *   "document"`) replace the same-named fresh row, or are appended. Other
- *   rows are replaced wholesale by the fresh result, as before.
+ * - Keep edited rows by name or stable id. Fresh rows and fields retain
+ *   previous revisions when the value changes.
  */
 export function preserveEdits(
   fresh: ResearchSection[],
@@ -36,7 +35,7 @@ export function preserveEdits(
   return out
 }
 
-type Row = { name?: unknown; src?: string | null }
+type Row = { edited?: boolean; id?: string; name?: unknown; src?: string | null }
 
 const rowName = (row: Row, key = "name") =>
   String((row as Record<string, unknown>)[key] ?? "").trim().toLowerCase()
@@ -45,23 +44,16 @@ function mergeFields(
   freshList: ResearchField[] | undefined,
   oldList: ResearchField[] | undefined,
 ): ResearchField[] | undefined {
-  const edits = (oldList ?? []).filter((f) => f.edited)
-  if (edits.length === 0) return freshList
+  if (!oldList?.length) return freshList
+  const edits = oldList.filter((f) => f.edited)
   const list = freshList ?? []
   const merged = list.map((f) => {
-    const e = edits.find((x) => x.key === f.key)
-    if (!e) return f
-    return {
-      ...f,
-      value: e.value,
-      confidence: "confirmed" as const,
-      edited: true,
-      source: e.source ?? f.source,
-      sourceRef: e.sourceRef,
-    }
+    const old = oldList?.find((x) => x.key === f.key)
+    if (!old?.edited) return rescan(old, f)
+    return { ...old, confidence: old.value ? "confirmed" as const : "missing" as const }
   })
   const missing = edits.filter((e) => !list.some((f) => f.key === e.key))
-  return [...merged, ...missing.map((e) => ({ ...e, confidence: "confirmed" as const }))]
+  return [...merged, ...missing]
 }
 
 function mergeRows<T extends Row>(
@@ -69,14 +61,19 @@ function mergeRows<T extends Row>(
   oldRows: T[] | undefined,
   nameKey = "name",
 ): T[] | undefined {
-  const docRows = (oldRows ?? []).filter((r) => r.src === "document")
-  if (docRows.length === 0) return freshRows
-  const rows = [...(freshRows ?? [])]
-  for (const doc of docRows) {
-    const name = rowName(doc, nameKey)
-    const at = name ? rows.findIndex((r) => rowName(r, nameKey) === name) : -1
-    if (at >= 0) rows[at] = doc
-    else rows.push(doc)
+  if (!oldRows?.length) return freshRows
+  const protectedRows = oldRows.filter(r => r.edited || r.src === "document" || r.src === "manual")
+  const rows = (freshRows ?? []).map(row => {
+    const name = rowName(row, nameKey)
+    const old = oldRows.find(r => name && rowName(r, nameKey) === name)
+      ?? oldRows.find(r => row.id && r.id === row.id)
+    return rescan(old, row)
+  })
+  for (const saved of protectedRows) {
+    const name = rowName(saved, nameKey)
+    const at = rows.findIndex(r => (name && rowName(r, nameKey) === name) || (saved.id && r.id === saved.id))
+    if (at >= 0) rows[at] = saved
+    else rows.push(saved)
   }
   return rows
 }

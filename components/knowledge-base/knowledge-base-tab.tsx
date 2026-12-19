@@ -21,9 +21,6 @@ import {
   ChevronRight,
   Plus,
   X,
-  Globe,
-  Bookmark,
-  Tag,
   Pencil,
   Trash2,
   Dumbbell,
@@ -32,7 +29,6 @@ import {
   ExternalLink,
   AlertCircle,
   Loader2,
-  FileText,
 } from "lucide-react"
 import { toast } from "sonner"
 import { Input } from "@/components/ui/input"
@@ -61,12 +57,14 @@ import { cn } from "@/lib/utils"
 import { ApiError } from "@/lib/api"
 import { collectHits, makeSnippet, type SearchHit } from "@/lib/knowledge-search"
 import type { ResearchSection } from "@/lib/research"
+import { manualField, manualRow, type Attribution } from "@/lib/kb-sources"
+import { SourceMark } from "./source-mark"
 import { DocumentImport } from "@/components/knowledge-base/document-import"
 
 // ─── Confidence types ───
 type ConfidenceLevel = "confirmed" | "likely" | "review" | "missing"
 
-interface Field {
+interface Field extends Attribution {
   key: string
   label: string
   value: string
@@ -79,10 +77,10 @@ interface Field {
   sourceRef?: string
 }
 
-interface CatalogItem {
+interface CatalogItem extends Attribution {
   id: string
   // "boolean" schema columns arrive from research as real true/false.
-  [key: string]: string | boolean | null
+  [key: string]: unknown
   conf: string
   src: string | null
 }
@@ -102,7 +100,7 @@ export interface Room {
   pmsCode: string
 }
 
-interface PoolCard {
+interface PoolCard extends Attribution {
   id: string
   name: string
   poolType: "outdoor" | "indoor" | "rooftop" | "heated" | "lap" | ""
@@ -119,7 +117,7 @@ interface PoolCard {
   srcRef?: string
 }
 
-interface VenueCard {
+interface VenueCard extends Attribution {
   id: string
   name: string
   capacity: string
@@ -188,32 +186,6 @@ const SECTION_ICONS: Record<string, React.ReactNode> = {
   nearby: <MapPin className="w-4 h-4" />,
   otherAmenities: <Sparkles className="w-4 h-4" />,
   agent: <Mic className="w-4 h-4" />,
-}
-
-const SOURCE_ICONS: Record<string, React.ReactNode> = {
-  website: <Globe className="w-3.5 h-3.5" />,
-  google: <MapPin className="w-3.5 h-3.5" />,
-  tripadvisor: <Bookmark className="w-3.5 h-3.5" />,
-  ota: <Tag className="w-3.5 h-3.5" />,
-  document: <FileText className="w-3.5 h-3.5" />,
-}
-
-const SOURCE_LABELS: Record<string, string> = {
-  website: "Hotel Website",
-  google: "Google Business",
-  tripadvisor: "TripAdvisor",
-  ota: "OTA Listings",
-  document: "Uploaded document",
-}
-
-function SourceMark({ source, sourceRef }: { source: string | null; sourceRef?: string }) {
-  if (!source || source === "manual" || !SOURCE_ICONS[source]) return null
-  const label = source === "document" && sourceRef ? `From ${sourceRef}` : SOURCE_LABELS[source]
-  return (
-    <span title={label} aria-label={label} className="text-muted-foreground">
-      {SOURCE_ICONS[source]}
-    </span>
-  )
 }
 
 const CONF_CONFIG = {
@@ -986,7 +958,7 @@ export function KnowledgeBaseTab({
               ...s,
               fields: s.fields?.map((f) =>
                 f.key === fieldKey
-                  ? { ...f, value: editValue, confidence: editValue ? "confirmed" : "missing", edited: true, source: "manual", sourceRef: undefined }
+                  ? manualField(f, editValue)
                   : f
               ),
             }
@@ -1006,7 +978,7 @@ export function KnowledgeBaseTab({
     setSections((prev) =>
       prev.map((s) =>
         s.id === activeSec
-          ? { ...s, meta: s.meta?.map((m) => (m.key === key ? { ...m, value: val, confidence: val ? "confirmed" : "missing", edited: true, source: "manual", sourceRef: undefined } : m)) }
+          ? { ...s, meta: s.meta?.map((m) => (m.key === key ? manualField(m, val) : m)) }
           : s
       )
     )
@@ -1066,7 +1038,7 @@ export function KnowledgeBaseTab({
     setSections((prev) =>
       prev.map((s) =>
         s.id === activeSec && s.type === "pool"
-          ? { ...s, pools: s.pools?.map((p) => (p.id === poolId ? { ...p, ...updates } : p)) }
+          ? { ...s, pools: s.pools?.map((p) => (p.id === poolId ? manualRow(p, updates) : p)) }
           : s
       )
     )
@@ -1117,7 +1089,7 @@ export function KnowledgeBaseTab({
     setSections((prev) =>
       prev.map((s) =>
         s.id === activeSec && s.type === "venue"
-          ? { ...s, venues: s.venues?.map((v) => (v.id === venueId ? { ...v, ...updates } : v)) }
+          ? { ...s, venues: s.venues?.map((v) => (v.id === venueId ? manualRow(v, updates) : v)) }
           : s
       )
     )
@@ -1440,7 +1412,7 @@ export function KnowledgeBaseTab({
                             </div>
                             <div className="shrink-0 flex items-center gap-1.5">
                               <ConfidenceBadge level={field.confidence} />
-                              <SourceMark source={field.source} sourceRef={field.sourceRef} />
+                              <SourceMark item={field} />
                             </div>
                           </div>
                         )
@@ -1464,7 +1436,7 @@ export function KnowledgeBaseTab({
                               value={String(item[col.key] || "")}
                               onChange={(e) => {
                                 const next = [...(sec.items || [])]
-                                next[i] = { ...next[i], [col.key]: e.target.value }
+                                next[i] = manualRow(next[i], { [col.key]: e.target.value })
                                 updateCatalogItems(next)
                               }}
                               placeholder={col.label}
@@ -1473,8 +1445,8 @@ export function KnowledgeBaseTab({
                           </div>
                         ))}
                         <div className="flex items-center gap-1.5 pb-1.5">
-                          {item.conf && item.name && <ConfidenceBadge level={item.conf as ConfidenceLevel} small />}
-                          {item.src === "document" && <SourceMark source="document" sourceRef={item.srcRef as string | undefined} />}
+                          {item.conf && !!item.name && <ConfidenceBadge level={item.conf as ConfidenceLevel} small />}
+                          <SourceMark item={item} />
                           <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => {
                             updateCatalogItems((sec.items || []).filter((_, idx) => idx !== i))
                           }}>
@@ -1511,7 +1483,7 @@ export function KnowledgeBaseTab({
                           <div className="flex items-center gap-2">
                             <ChevronRight className={cn("w-4 h-4 text-muted-foreground transition-transform", isExpanded && "rotate-90")} />
                             <span className="font-medium text-sm">{pool.name || "Untitled Pool"}</span>
-                            {pool.src === "document" && <SourceMark source="document" sourceRef={pool.srcRef} />}
+                            <SourceMark item={pool} />
                             {pool.poolType && (
                               <Badge variant="secondary" className="text-[10px] capitalize">{pool.poolType}</Badge>
                             )}
@@ -1751,7 +1723,7 @@ export function KnowledgeBaseTab({
                           </div>
                           <div className="shrink-0 flex items-center gap-1.5 pt-0.5">
                             {field.value && <ConfidenceBadge level={field.confidence} />}
-                            <SourceMark source={field.source} sourceRef={field.sourceRef} />
+                            <SourceMark item={field} />
                             {field.custom && (
                               <Button 
                                 variant="ghost" 
@@ -1790,7 +1762,7 @@ export function KnowledgeBaseTab({
                           <div className="flex items-center gap-2">
                             <ChevronRight className={cn("w-4 h-4 text-muted-foreground transition-transform", isExpanded && "rotate-90")} />
                             <span className="font-medium text-sm">{venue.name || "Untitled Venue"}</span>
-                            {venue.src === "document" && <SourceMark source="document" sourceRef={venue.srcRef} />}
+                            <SourceMark item={venue} />
                             {venue.capacity && (
                               <Badge variant="secondary" className="text-[10px]">{venue.capacity}</Badge>
                             )}
@@ -1921,7 +1893,7 @@ export function KnowledgeBaseTab({
                             </div>
                             <div className="shrink-0 flex items-center gap-1.5 pt-0.5">
                               {field.value && <ConfidenceBadge level={field.confidence} />}
-                              <SourceMark source={field.source} sourceRef={field.sourceRef} />
+                              <SourceMark item={field} />
                               {field.custom && (
                                 <Button 
                                   variant="ghost" 
@@ -2012,13 +1984,12 @@ export function KnowledgeBaseTab({
                               ) : (
                                 <span className="text-sm text-muted-foreground/60 italic">Click to add...</span>
                               )}
-                              {field.edited && <span className="text-[9px] font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded shrink-0">Edited</span>}
                             </div>
                           )}
                         </div>
                         <div className="shrink-0 flex items-center gap-1.5 pt-0.5">
                           {field.value && <ConfidenceBadge level={field.confidence} />}
-                          <SourceMark source={field.source} sourceRef={field.sourceRef} />
+                          <SourceMark item={field} />
                           {field.custom && (
                             <Button 
                               variant="ghost" 

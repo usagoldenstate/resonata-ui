@@ -22,7 +22,7 @@ function textMatches(q: string, ...texts: (string | null | undefined)[]): boolea
 
 // Catalog cells can hold real booleans (e.g. dining's "Reservations
 // Recommended"), so turn every cell into text before matching or showing it.
-function catalogText(value: string | boolean | null | undefined): string {
+function catalogText(value: unknown): string {
   if (typeof value === "boolean") return value ? "Yes" : "No"
   return String(value ?? "")
 }
