@@ -13,6 +13,7 @@ import type {
 } from "./research"
 
 export type DocumentProposal = {
+  subject?: string | null
   section_id: string
   field: { key: string | null; label: string; value: string; in_meta: boolean } | null
   row: { name: string; values: Record<string, string | boolean> } | null
@@ -37,6 +38,7 @@ export type ReviewStatus = "new" | "conflict" | "same"
 
 // One reading of a value, with where it came from.
 export type Candidate = {
+  citations?: Candidate[]
   value: CellValue
   fileName: string
   location: string | null // "p. 4" or "“Pool hours”"
@@ -49,6 +51,9 @@ export type FieldItem = {
   kind: "field"
   id: string
   sectionId: string
+  subject?: string
+  additive?: boolean
+  matchedLabel?: string
   fieldKey: string | null // null: a new field called `label`
   label: string
   inMeta: boolean
@@ -114,6 +119,9 @@ export function normalizeValue(v: CellValue | null | undefined): string {
   return (v ?? "")
     .normalize("NFKC")
     .toLowerCase()
+    .replace(/(\$\d+)\.00\b/g, "$1")
+    .replace(/\b(\d{1,2})(?::00)?\s*([ap])\.?m\b\.?/g, "$1$2m")
+    .replace(/([ap]m)\s*(?:to|[-–—])\s*(?=\d)/g, "$1–")
     .replace(/\s+/g, " ")
     .trim()
     .replace(/[.;,]+$/, "")
@@ -126,7 +134,7 @@ export function formatLocation(p: Pick<DocumentProposal, "page" | "heading">): s
 }
 
 export function sourceRefOf(c: Candidate): string {
-  return c.location ? `${c.fileName}, ${c.location}` : c.fileName
+  return [...new Set([c, ...(c.citations ?? [])].map((x) => x.location ? `${x.fileName}, ${x.location}` : x.fileName))].join("; ")
 }
 
 function columnsOf(section: ResearchSection): Record<string, { label: string; type: RowCell["type"] }> {
@@ -151,19 +159,119 @@ function rowsOf(section: ResearchSection): AnyRow[] {
   return (section.items ?? []) as unknown as AnyRow[]
 }
 
-function isEmptyCell(v: unknown): boolean {
-  return v == null || v === false || (typeof v === "string" && v.trim() === "")
+function cleanText(value: string) {
+  return /^[\s.,;…—–-]*$/.test(value) ? "" : value.trim()
+}
+
+// A destination can contain multiple independent subjects. Never offer two
+// different list entries as competing answers to one question.
+const collections = new Set([
+  "otherConveniences", "amenitiesDetails", "standard", "selectRooms", "byRequest",
+  "walking", "under5mi", "fiveTo25", "regional", "shuttle", "rideshare", "airports",
+  "summer", "winter", "yearRound", "hkExtra", "otherOutdoor", "petRestrictions",
+])
+
+function subjectOf(p: DocumentProposal): string | undefined {
+  const f = p.field
+  if (!f?.key || !collections.has(f.key)) return
+  const subject = p.subject?.trim()
+  if (subject && normalizeValue(subject) !== normalizeValue(f.label)) return subject
+  // Older uploads carry no subject. Keep entries independent even there.
+  return f.value.split(/:\s/)[0].trim()
+}
+
+function comparable(key: string, raw: string) {
+  const v = normalizeValue(raw)
+  switch (key) {
+    case "earlyCin":
+      return v.replace(/^early check[- ]?in /, "")
+    case "adaParking":
+      return v.replace(/\(wheelchair\) /g, "").replace(/ available$/, "")
+    case "cards":
+      return v.replace(/,? and /g, ", ").replace(/ accepted(?=\.|$)/g, "")
+    case "petTypes":
+      return v.replace(/^cats and dogs\b/, "dogs and cats").replace(/ only welcome\b/, " only")
+    default:
+      return v
+  }
+}
+
+// Only compare whole statements, never an arbitrary substring of a policy.
+function covered(key: string, current: string, value: string): boolean {
+  if (comparable(key, current) === comparable(key, value)) return true
+  if (!collections.has(key) && !["cards", "adaParking", "petTypes"].includes(key)) return false
+  const parts = (s: string) => s.split(/[;\n]+|\.\s+/).map((x) => comparable(key, x)).filter(Boolean)
+  const existing = new Set(parts(current))
+  return parts(value).length > 0 && parts(value).every((v) => existing.has(v))
+}
+
+// Match a deposit across sections only if the amount and the complete terms
+// occur together. Retain extra inspection conditions in the existing policy.
+function depositTerms(text: string) {
+  return normalizeValue(text).replace(/^(?:a )?damage deposit(?: of)?[: ]*/, "")
+    .replace(/\bis collected\b/g, "collected").replace(/\band refunded\b/g, "refunded")
+    .replace(/[,.;]/g, "").replace(/check-out/g, "checkout").replace(/\s+/g, " ")
+}
+
+function existingMatch(sections: ResearchSection[], label: string, value: string) {
+  const deposit = /damage deposit/i.test(label + " " + value)
+  for (const section of sections) {
+    for (const f of [...(section.fields ?? []), ...(section.meta ?? [])]) {
+      if (!f.value) continue
+      if (normalizeValue(label) === normalizeValue(f.label) && normalizeValue(value) === normalizeValue(f.value)) return f
+      if (!deposit) continue
+      for (const sentence of f.value.split(/\.\s+|\n/)) {
+        if (!/damage deposit/i.test(sentence)) continue
+        const terms = depositTerms(sentence)
+        const proposal = depositTerms(value)
+        if (!proposal || !/\d/.test(proposal)) continue
+        if (terms === proposal || terms === proposal + " subject to property inspection") return f
+      }
+    }
+  }
+}
+
+// A repeated late-checkout summary can omit the request instructions. Require
+// identical time, price and availability, and reject new restrictions.
+function checkoutSummary(value: string) {
+  const match = normalizeValue(value).match(/^(?:(?:late check[- ]?out |(?:the )?front desk can hold a late check[- ]?out request )?until )([\d:]+[ap]m) (?:is available )?for (\$[\d.]+),? subject to availability(?:\. ask the front desk on the morning of departure)?$/)
+  return match && match[1] + " " + match[2]
+}
+
+function isEmptyCell(value: unknown): boolean {
+  return value == null || value === false || (typeof value === "string" && !cleanText(value))
 }
 
 function cellStatus(current: CellValue | null, candidates: Candidate[]): ReviewStatus {
-  const differs = candidates.filter((c) => normalizeValue(c.value) !== normalizeValue(current))
-  if (differs.length === 0) return "same"
-  // Unset pool flags default to false, so a "yes" fills them in.
+  if (candidates.every((c) => normalizeValue(c.value) === normalizeValue(current))) return "same"
   return isEmptyCell(current) ? "new" : "conflict"
 }
 
-function addCandidate(list: Candidate[], c: Candidate): void {
-  if (!list.some((x) => normalizeValue(x.value) === normalizeValue(c.value))) list.push(c)
+function addCandidate(list: Candidate[], c: Candidate, key?: string): void {
+  const found = list.find((x) => {
+    if (normalizeValue(x.value) === normalizeValue(c.value)) return true
+    if (key !== "lateCout") return false
+    const summary = checkoutSummary(String(x.value))
+    return summary && summary === checkoutSummary(String(c.value))
+  })
+  if (!found) {
+    list.push(c)
+    return
+  }
+  if (key === "lateCout" && String(c.value).length > String(found.value).length) {
+    const { citations, ...first } = found
+    Object.assign(found, c, { citations: [first, ...(citations ?? [])] })
+  } else {
+    (found.citations ??= []).push(c)
+  }
+}
+
+export function documentConflict(item: ReviewItem) {
+  return item.kind === "field" ? item.candidates.length > 1 : item.cells.some((c) => c.candidates.length > 1)
+}
+
+export function needsVerification(item: ReviewItem) {
+  return allCandidates(item).some((c) => [c, ...(c.citations ?? [])].some((s) => s.quoteVerified !== true))
 }
 
 // Identifies the same fact (target and value) across parts and files.
@@ -209,7 +317,9 @@ export function buildReviewItems(files: FileResult[], sections: ResearchSection[
         const f = p.field
         const value = f.value.trim()
         if (!value) continue
-        const id = `${internal ? "i" : "g"}|${section.id}|${f.key ?? "new:" + normalizeValue(f.label)}`
+        const subject = subjectOf(p)
+        const target = f.key ?? "new:" + normalizeValue(f.label)
+        const id = [internal ? "i" : "g", section.id, target, ...(subject ? [encodeURIComponent(normalizeValue(subject))] : [])].join("|")
         let item = fields.get(id)
         if (!item) {
           const existing = f.key
@@ -222,7 +332,9 @@ export function buildReviewItems(files: FileResult[], sections: ResearchSection[
             fieldKey: existing ? existing.key : null,
             label: existing?.label ?? f.label,
             inMeta: existing ? (section.meta ?? []).includes(existing) : f.in_meta || section.type === "catalog",
-            current: (existing?.value ?? "").trim(),
+            subject,
+            additive: !!subject && !!existing,
+            current: cleanText(existing?.value ?? ""),
             status: "new",
             internal,
             candidates: [],
@@ -230,7 +342,7 @@ export function buildReviewItems(files: FileResult[], sections: ResearchSection[
           fields.set(id, item)
           order.push(id)
         }
-        addCandidate(item.candidates, { ...base, value })
+        addCandidate(item.candidates, { ...base, value }, f.key ?? undefined)
       } else if (p.row) {
         const name = p.row.name.trim()
         if (!name) continue
@@ -270,13 +382,15 @@ export function buildReviewItems(files: FileResult[], sections: ResearchSection[
 
   // Statuses, once every proposal is in.
   for (const item of fields.values()) {
-    const differs = item.candidates.filter((c) => normalizeValue(c.value) !== normalizeValue(item.current))
-    if (!item.current) item.status = "new"
-    else if (differs.length === 0) item.status = "same"
-    else {
-      item.status = "conflict"
-      item.candidates = differs
-    }
+    const value = String(item.candidates[0].value)
+    const match = !item.internal && item.candidates.length === 1 && existingMatch(sections, item.label, value)
+    if (match) {
+      item.status = "same"
+      item.current = match.value
+      item.matchedLabel = match.label
+    } else if (!item.current) item.status = "new"
+    else if (item.candidates.length === 1 && covered(item.fieldKey ?? "", item.current, entryText(item, value))) item.status = "same"
+    else item.status = "conflict"
   }
   for (const item of rows.values()) {
     const section = sections.find((s) => s.id === item.sectionId)!
@@ -293,9 +407,7 @@ export function buildReviewItems(files: FileResult[], sections: ResearchSection[
         type: meta.type,
         current,
         status,
-        candidates: status === "conflict"
-          ? candidates.filter((c) => normalizeValue(c.value) !== normalizeValue(current))
-          : candidates,
+        candidates,
       })
     }
     item.status = !existing
@@ -318,7 +430,7 @@ export function defaultDecision(item: ReviewItem): Decision {
   if (item.kind === "field") {
     return {
       selected: false,
-      mode: item.status === "conflict" ? "keep" : "replace",
+      mode: documentConflict(item) ? "keep" : item.additive ? "append" : item.status === "conflict" ? "keep" : "replace",
       value: String(item.candidates[0]?.value ?? ""),
       pick: 0,
     }
@@ -327,7 +439,7 @@ export function defaultDecision(item: ReviewItem): Decision {
   for (const cell of item.cells) {
     if (cell.status === "same") continue
     cells[cell.column] = {
-      mode: cell.status === "conflict" ? "keep" : "replace",
+      mode: cell.status === "conflict" || cell.candidates.length > 1 ? "keep" : "replace",
       value: cell.candidates[0].value,
       pick: 0,
     }
@@ -339,28 +451,42 @@ function allCandidates(item: ReviewItem): Candidate[] {
   return item.kind === "field" ? item.candidates : [...item.sources, ...item.cells.flatMap((c) => c.candidates)]
 }
 
-/** Safe to accept in bulk: new, guest-facing, one reading, quote found or uncheckable. */
+/** Safe to accept in bulk: new, guest-facing, one reading, verified sources. */
 export function isBulkSelectable(item: ReviewItem): boolean {
   if (item.internal || item.status !== "new") return false
-  if (allCandidates(item).some((c) => c.quoteVerified === false)) return false
+  if (needsVerification(item)) return false
   if (item.kind === "field") return item.candidates.length === 1
   return item.cells.every((c) => c.candidates.length === 1)
 }
 
 /** Whether accepting this item would change anything. */
 export function willChange(item: ReviewItem, d: Decision): boolean {
+  if (item.status === "same") return false
   if (item.kind === "field") {
     const fd = d as FieldDecision
     return fd.selected && fd.mode !== "keep" && fd.value.trim() !== ""
   }
   const rd = d as RowDecision
-  if (!rd.selected) return false
+  if (!rd.selected || item.cells.some((cell) => cell.candidates.length > 1 && cell.status === "new" && rd.cells[cell.column]?.mode === "keep")) return false
   if (!item.existingId) return rd.name.trim() !== ""
   return Object.values(rd.cells).some((c) => c.mode !== "keep")
 }
 
+export function proposedText(item: FieldItem, decision: FieldDecision) {
+  const value = decision.value.trim()
+  if (decision.mode === "keep") return item.current
+  if (!item.additive && decision.mode !== "append") return value
+  return joinValues(item.current, entryText(item, value))
+}
+
+function entryText(item: FieldItem, value: string) {
+  const subject = item.subject
+  return subject && !normalizeValue(value).includes(normalizeValue(subject))
+    ? subject + ": " + value : value
+}
+
 export function joinValues(current: string, added: string): string {
-  const c = current.trim()
+  const c = cleanText(current)
   if (!c) return added
   return /[.!?;:]$/.test(c) ? `${c} ${added}` : `${c}; ${added}`
 }
@@ -416,7 +542,12 @@ export function applyDecisions(
             ...s,
             [key]: list.map((f) =>
               f.key === item.fieldKey
-                ? { ...f, ...props, value: fd.mode === "append" ? joinValues(f.value, fd.value.trim()) : fd.value.trim() }
+                ? {
+                    ...f, ...props,
+                    sourceRef: (item.additive || fd.mode === "append") && f.sourceRef
+                      ? [f.sourceRef, props.sourceRef].join("; ") : props.sourceRef,
+                    value: proposedText({ ...item, current: f.value }, fd),
+                  }
                 : f,
             ),
           }
@@ -436,7 +567,11 @@ export function applyDecisions(
     }
 
     const rd = d as RowDecision
-    const srcRef = sourceRefOf(item.sources[0])
+    const picked = item.cells.flatMap((cell) => {
+      const choice = rd.cells[cell.column]
+      return choice && choice.mode !== "keep" ? [sourceRefOf(cell.candidates[choice.pick])] : []
+    })
+    const srcRef = [...new Set(picked)].join("; ") || sourceRefOf(item.sources[0])
     update(item.sectionId, (s) => {
       const nameKey = nameKeyOf(s)
       const columns = Object.keys(columnsOf(s))

@@ -4,6 +4,8 @@ import {
   applyDecisions,
   buildReviewItems,
   defaultDecision,
+  documentConflict,
+  needsVerification,
   isBulkSelectable,
   willChange,
 } from '../lib/kb-documents.ts'
@@ -80,7 +82,7 @@ test('select all new skips conflicts, internal items and unverified quotes', () 
     prop({ field: f(null, 'Gym', '24 hours'), quote_verified: null }),
     prop({ field: f('cin', 'Check-In Time', '4 PM') }),
   ])], sections())
-  assert.deepEqual(items.filter(isBulkSelectable).map((i) => i.id), ['g|checkin|cout', 'g|checkin|new:gym'])
+  assert.deepEqual(items.filter(isBulkSelectable).map((i) => i.id), ['g|checkin|cout'])
 })
 
 test('rows match existing rows by name and compare cell by cell', () => {
@@ -188,4 +190,52 @@ test('a stated "no" fills a blank yes/no cell', () => {
   secs[1].items[0].reservations = ''
   const [item] = buildReviewItems([file('A.pdf', [prop({ section_id: 'dining', row: { name: 'Rose Tavern', values: { reservations: false } } })])], secs)
   assert.equal(item.status, 'new')
+})
+
+test('contradictions retain the matching current source and cannot be accepted in bulk', () => {
+  const s = sections()
+  s[0].fields.push(field('petFee', 'Fee Structure', '$20 per pet, per night'))
+  const [item] = buildReviewItems([file('Guide.pdf', [25,20].map((n,i) =>
+    prop({ page: i ? 8 : 5, field: f('petFee','Fee Structure', '$' + n + ' per pet, per night') })))], s)
+  assert.equal(documentConflict(item), true)
+  assert.equal(defaultDecision(item).mode, 'keep')
+  assert.equal(isBulkSelectable(item), false)
+  assert.deepEqual(item.candidates.map(c => c.location), ['p. 5','p. 8'])
+})
+
+test('independent additions to one field preserve its text, labels and other selections', () => {
+  const s = sections()
+  s[0].fields.push(field('otherConveniences', 'Other Conveniences', 'ATM'))
+  const items = buildReviewItems([file('Guide.pdf', [
+    prop({ subject:'Quiet hours', field:f('otherConveniences','Other Conveniences','10 PM to 7 AM') }),
+    prop({ subject:'Lost key card', field:f('otherConveniences','Other Conveniences','Free') }),
+  ])], s)
+  assert.equal(items.length, 2)
+  const decisions = Object.fromEntries(items.map(i=>[i.id,{...defaultDecision(i),selected:true}]))
+  const { sections: out } = applyDecisions(s,items,decisions)
+  assert.equal(out[0].fields.at(-1).value,'ATM; Quiet hours: 10 PM to 7 AM; Lost key card: Free')
+  assert.ok(buildReviewItems([file('Guide.pdf',[prop({subject:'Lost key card',field:f('otherConveniences','Other Conveniences','Free')})])],out)[0].status === 'same')
+})
+
+test('equivalent times consolidate citations, punctuation is blank, different units stay distinct', () => {
+  const s = sections()
+  s[0].fields.push(field('hours','Hours','.'),field('fee','Fee','$25 per stay'))
+  const [hours,fee] = buildReviewItems([file('Guide.pdf',[
+    prop({field:f('hours','Hours','8:00 AM – 10:00 PM')}),
+    prop({field:f('hours','Hours','8 AM to 10 PM'),page:13,quote_verified:null}),
+    prop({field:f('fee','Fee','$25 per night')}),
+  ])],s)
+  assert.equal(hours.status,'new')
+  assert.equal(hours.current,'')
+  assert.equal(hours.candidates[0].citations[0].location,'p. 13')
+  assert.ok(needsVerification(hours))
+  assert.equal(fee.status,'conflict')
+})
+
+test('a deposit already covered by another section is retained with its inspection condition', () => {
+  const s=sections()
+  s[0].fields.push(field('ccPolicy','Credit card policy','A damage deposit of $250 is collected on arrival, refunded within 7 days subject to property inspection.'))
+  const [item]=buildReviewItems([file('Guide.pdf',[prop({section_id:'dining',field:f(null,'Damage deposit','$250 collected on arrival, refunded within 7 days')})])],s)
+  assert.equal(item.status,'same')
+  assert.equal(item.matchedLabel,'Credit card policy')
 })
