@@ -44,11 +44,13 @@ test('editing a suggestion keeps the reference but attributes the new wording to
   assert.equal(out.fields[0].history[0].citations[0].url, web.url)
 })
 
-test('five previous values, unlimited current sources and no history churn for unchanged values', () => {
+test('three previous values, unlimited current sources and no history churn for unchanged values', () => {
   let draft = section()
   for (let i = 1; i <= 7; i++) draft = accept(draft, 'Rule ' + i, 'append')
   const f = draft[0].fields[0]
-  assert.equal(f.history.length, 5)
+  assert.equal(f.history.length, 3)
+  // Newest first: the oldest kept value is the one from before 'Rule 5'.
+  assert.deepEqual(f.history.map(h => ['Rule 4', 'Rule 5', 'Rule 6', 'Rule 7'].filter(r => h.value.includes(r)).at(-1)), ['Rule 6', 'Rule 5', 'Rule 4'])
   assert.equal(sources(f).length, 8)
   assert.equal(manualField(f, f.value), f)
   const cleared = manualField(f, '')

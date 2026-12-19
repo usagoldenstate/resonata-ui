@@ -1,4 +1,4 @@
-// Current contributions are independent from the last five superseded values.
+// Current contributions are independent from the last three superseded values.
 // Row contributions carry column keys so editing hours preserves e.g. a web name.
 export type Citation = {
   kind: "web" | "document" | "manual"
@@ -29,6 +29,9 @@ export function sourceLabel(c: Citation, admin: boolean) {
   if (c.kind === "document") return "Document"
   return c.platform || (c.pending && admin) ? "Resonata edited" : "Manual edit"
 }
+
+// Matches HISTORY_LIMIT in the backend's services/knowledge_sources.py.
+export const HISTORY_LIMIT = 3
 
 type Revision = { value: string; citations: Citation[] }
 export type Attribution = {
@@ -71,7 +74,7 @@ function revisions(before: object): Revision[] {
   const value = displayValue(before)
   const previous = (before as Attribution).history ?? []
   if (!value && !previous.length) return []
-  return [{ value, citations: sources(before) }, ...previous].slice(0, 5)
+  return [{ value, citations: sources(before) }, ...previous].slice(0, HISTORY_LIMIT)
 }
 
 export function rescan<T extends object>(before: T | undefined, fresh: T): T {
