@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useCurrentUser } from "@/lib/current-user-context"
 import {
-  isResolved, needsReview, safeLink, sourceLabel, sources, weaklySourced,
+  editorLabel, isResolved, needsReview, safeLink, sourceLabel, sources, weaklySourced,
   type Attribution, type Citation, type Resolution,
 } from "@/lib/kb-sources"
 
@@ -19,7 +19,7 @@ function SourceList({ list, admin }: { list: Citation[]; admin: boolean }) {
   // Combine cells from the same source into one readable block.
   const groups = new Map<string, { source: Citation; lines: string[] }>()
   for (const c of list) {
-    const key = JSON.stringify([c.kind, c.ref, c.url, c.site, c.at, c.platform, c.author, c.pending])
+    const key = JSON.stringify([c.kind, c.ref, c.url, c.site, c.at, c.platform, c.author, c.author_name, c.pending])
     const group = groups.get(key) ?? { source: c, lines: [] as string[] }
     group.lines.push((c.column ? c.column + ": " : "") + (c.text || "Cleared"))
     groups.set(key, group)
@@ -47,7 +47,7 @@ function SourceList({ list, admin }: { list: Citation[]; admin: boolean }) {
           </>
         )}
         {c.ref && <p>{c.kind === "manual" && "Based on "}{c.ref}</p>}
-        {title === "Manual edit" && c.author && <p>{c.author}</p>}
+        {title === "Manual edit" && editorLabel(c) && <p>{editorLabel(c)}</p>}
         <p className="text-muted-foreground">
           {c.pending ? "Unsaved" : c.at ? (
             <time dateTime={c.at}>
@@ -65,7 +65,7 @@ const when = (at: string) =>
   new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
 
 function ResolvedNote({ r }: { r: Resolution }) {
-  const who = r.platform ? "Resonata" : r.author
+  const who = r.platform ? "Resonata" : editorLabel(r)
   return (
     <p className="flex items-start gap-1.5 text-muted-foreground">
       <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />

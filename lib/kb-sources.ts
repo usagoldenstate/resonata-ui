@@ -11,9 +11,16 @@ export type Citation = {
   excerpt?: string
   at?: string
   author?: string
+  author_name?: string
   platform?: boolean
   pending?: boolean
   legacy?: boolean
+}
+
+// Server-stamped editor: account email, plus the editable display name beside it.
+export function editorLabel(s: { author?: string; author_name?: string }) {
+  if (!s.author) return s.author_name
+  return s.author_name ? `${s.author_name} (${s.author})` : s.author
 }
 
 export function safeLink(url?: string) {
@@ -52,6 +59,7 @@ export type Resolution = {
   reason?: string
   at?: string
   author?: string
+  author_name?: string
   platform?: boolean
   pending?: boolean
 }
