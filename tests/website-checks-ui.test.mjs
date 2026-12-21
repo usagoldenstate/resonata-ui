@@ -63,17 +63,13 @@ test("page changes advance the revision without losing unsaved settings", async 
 
 const card = {
   id: "1", version: 1, field_label: "Parking", phase: "weekly", kind: "direct", status: "open",
-  proposed_value: "Four", evidence: [], confirmed_absent: [], edit_allowed: true, accept_allowed: true,
+  proposed_value: "Four", evidence: [], edit_allowed: true, accept_allowed: true,
 }
 const list = item => ({ items: [item], counts: { open: 1 }, enabled: true })
 const panel = (item, api) => mount("knowledge-suggestions/website-suggestions", "WebsiteSuggestionsPanel", list(item), api)
 
-test("direct acceptance waits for every confirmation", async () => {
-  await panel({ ...card, confirmed_absent: [{ id: "a" }, { id: "b" }] })
-  for (const box of tree.root.findAllByType("Checkbox")) {
-    assert.equal(button("Accept").props.disabled, true)
-    await act(async () => box.props.onCheckedChange(true))
-  }
+test("a direct finding can be accepted in one click", async () => {
+  await panel(card)
   assert.equal(button("Accept").props.disabled, false)
 })
 

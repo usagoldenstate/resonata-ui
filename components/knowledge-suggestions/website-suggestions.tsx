@@ -17,7 +17,6 @@ import {
   Globe2,
   Loader2,
   Pencil,
-  PhoneForwarded,
   RotateCcw,
   ScanSearch,
   Search,
@@ -29,7 +28,6 @@ import { RunLine, errorMessage } from "@/components/website-checks-card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
@@ -420,7 +418,7 @@ function WebsiteSuggestionCard({
   firstReview: boolean
   onScanNow: () => void
   onAccept: (
-    body: { value?: string; resolve_question_ids?: string[]; reconcile_confirmed_absent_ids?: string[] },
+    body: { value?: string },
     edited: boolean,
   ) => void
   onDismiss: () => void
@@ -429,31 +427,17 @@ function WebsiteSuggestionCard({
 }) {
   const editing = draft !== undefined
   const editValue = draft?.text ?? card.proposed_value ?? card.current_value ?? ""
-  const [reconciled, setReconciled] = useState<Set<string>>(new Set())
-  const [resolved, setResolved] = useState<Set<string>>(new Set())
 
   const open = card.status === "open"
   const needsConfirmation = card.kind === "needs_confirmation"
   const paused = Boolean(list?.paused)
   const { isPlatformAdmin } = useCurrentUser()
   const blocked = !open || paused || card.suspended || card.refresh_required
-  const allReconciled = card.confirmed_absent.every((item) => reconciled.has(item.id))
-  const canAccept = card.accept_allowed && !needsConfirmation && !blocked && allReconciled
-  const canEdit = card.edit_allowed && !blocked && allReconciled
+  const canAccept = card.accept_allowed && !needsConfirmation && !blocked
+  const canEdit = card.edit_allowed && !blocked
   const fieldTitle = [card.section_title, card.field_label].filter(Boolean).join(" → ") || "Knowledge base"
 
-  const toggle = (set: Set<string>, id: string, on: boolean) => {
-    const next = new Set(set)
-    if (on) next.add(id)
-    else next.delete(id)
-    return next
-  }
-
-  const acceptBody = (value?: string) => ({
-    ...(value !== undefined ? { value } : {}),
-    resolve_question_ids: [...resolved],
-    reconcile_confirmed_absent_ids: [...reconciled],
-  })
+  const acceptBody = (value?: string) => (value !== undefined ? { value } : {})
 
   return (
     <Card className="min-w-0 border-border py-0">
@@ -504,60 +488,13 @@ function WebsiteSuggestionCard({
           </div>
         )}
 
-        {card.caller_interest && card.caller_interest.calls > 0 && (
-          <div className="flex items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm font-medium text-warning">
-            <PhoneForwarded className="h-4 w-4 flex-shrink-0" />
-            {plural(card.caller_interest.calls, "call", "calls")} asked about this.
-            {card.caller_interest.transfers > 0
-              ? ` ${card.caller_interest.transfers.toLocaleString()} transferred for this reason.`
-              : ""}
-          </div>
-        )}
-
         {card.reason && <p className="text-sm text-card-foreground">{card.reason}</p>}
-
-        {open && card.confirmed_absent.length > 0 && (
-          <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-            {card.confirmed_absent.map((item) => (
-              <label key={item.id} className="flex items-start gap-2">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={reconciled.has(item.id)}
-                  onCheckedChange={(v) => setReconciled((s) => toggle(s, item.id, v === true))}
-                  disabled={busy}
-                />
-                <span>
-                  Your team previously confirmed this is not offered: “{item.question}”. Tick to confirm
-                  it is offered now.
-                </span>
-              </label>
-            ))}
-          </div>
-        )}
-
-        {open && card.caller_interest && card.caller_interest.questions.length > 0 && (
-          <div className="space-y-1.5 text-sm">
-            <p className="text-muted-foreground">This answer resolves these caller questions:</p>
-            {card.caller_interest.questions.map((question) => (
-              <label key={question.id} className="flex items-start gap-2">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={resolved.has(question.id)}
-                  onCheckedChange={(v) => setResolved((s) => toggle(s, question.id, v === true))}
-                  disabled={busy}
-                />
-                <span>“{question.question}”</span>
-              </label>
-            ))}
-          </div>
-        )}
 
         {open && (
           <BlockedReasons
             card={card}
             paused={paused}
             needsConfirmation={needsConfirmation}
-            allReconciled={allReconciled}
             onScanNow={onScanNow}
             scanAvailable={Boolean(isPlatformAdmin && list?.enabled && !paused)}
           />
@@ -693,14 +630,12 @@ function BlockedReasons({
   card,
   paused,
   needsConfirmation,
-  allReconciled,
   onScanNow,
   scanAvailable,
 }: {
   card: WebsiteSuggestion
   paused: boolean
   needsConfirmation: boolean
-  allReconciled: boolean
   onScanNow: () => void
   scanAvailable: boolean
 }) {
@@ -710,7 +645,6 @@ function BlockedReasons({
   if (needsConfirmation)
     lines.push("The website says different things. Confirm the right answer with the hotel, then choose Edit answer or Dismiss.")
   else if (!card.accept_allowed && card.accept_blocked_reason) lines.push(card.accept_blocked_reason)
-  if (!allReconciled) lines.push("Tick each item above before accepting.")
   if (lines.length === 0 && !card.refresh_required) return null
   return (
     <div className="space-y-1 text-xs text-muted-foreground">

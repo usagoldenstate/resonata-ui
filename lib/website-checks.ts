@@ -164,12 +164,6 @@ export type WebsiteSuggestion = {
   edit_allowed: boolean
   suspended: boolean
   refresh_required: boolean
-  confirmed_absent: { id: string; question: string }[]
-  caller_interest: {
-    calls: number
-    transfers: number
-    questions: { id: string; question: string }[]
-  } | null
   editor_link: string | null
   created_at: string
   updated_at: string
@@ -208,8 +202,6 @@ export function fetchWebsiteSuggestions(params: WebsiteSuggestionQuery) {
 export type WebsiteAcceptBody = {
   version: number
   value?: string
-  resolve_question_ids?: string[]
-  reconcile_confirmed_absent_ids?: string[]
 }
 
 function action(hotelId: string, id: string, verb: string) {
