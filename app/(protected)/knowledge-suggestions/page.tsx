@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { useSearchParams } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import useSWR, { useSWRConfig } from "swr"
 import { toast } from "sonner"
 import {
@@ -133,6 +133,18 @@ function KnowledgeSuggestionsPageInner() {
     const requested = searchParams.get("source")
     return requested === "website" || requested === "first_review" ? requested : "callers"
   })
+  const router = useRouter()
+  const pathname = usePathname()
+  // Keep the chosen list in the address, so the page reopens on it after a
+  // reload or a refetch and the link can be shared.
+  const changeSource = (next: SuggestionSource) => {
+    setSource(next)
+    const params = new URLSearchParams(searchParams.toString())
+    if (next === "callers") params.delete("source")
+    else params.set("source", next)
+    const query = params.toString()
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false })
+  }
   const { data: website } = useWebsiteOverview(hotelId)
   const firstReviewVisible = isPlatformAdmin && website?.onboarding_status === "first_review"
   // Fall back to the website list once onboarding closes (or for non-admins).
@@ -264,7 +276,7 @@ function KnowledgeSuggestionsPageInner() {
         {hotelId ? (
           <Tabs
             value={activeSource}
-            onValueChange={(value) => setSource(value as SuggestionSource)}
+            onValueChange={(value) => changeSource(value as SuggestionSource)}
             className="mb-6"
           >
             <TabsList className="h-auto flex-wrap justify-start">
@@ -296,7 +308,7 @@ function KnowledgeSuggestionsPageInner() {
             key={`${hotelId}:${activeSource}`}
             hotelId={hotelId}
             phase={activeSource === "first_review" ? "first_review" : "weekly"}
-            onOnboardingClosed={() => setSource("website")}
+            onOnboardingClosed={() => changeSource("website")}
           />
         ) : null}
 
