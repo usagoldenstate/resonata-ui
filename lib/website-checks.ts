@@ -112,10 +112,11 @@ export function updateWebsitePage(
   hotelId: string,
   pageId: string,
   inclusion: WebsitePageInclusion,
+  config_revision: number | null,
 ) {
-  return api<WebsitePageItem>(`${base(hotelId)}/pages/${encodeURIComponent(pageId)}`, {
+  return api<WebsitePageItem & { config_revision: number | null }>(`${base(hotelId)}/pages/${encodeURIComponent(pageId)}`, {
     method: "PATCH",
-    body: { inclusion },
+    body: { inclusion, config_revision },
   })
 }
 
@@ -148,7 +149,7 @@ export type WebsiteSuggestion = {
   id: string
   version: number
   phase: WebsiteSuggestionPhase
-  status: WebsiteSuggestionStatus
+  status: WebsiteSuggestionStatus | "retired" | "superseded"
   kind: "direct" | "needs_confirmation" | "editor"
   section_id: string | null
   section_title: string | null
@@ -247,6 +248,7 @@ export function handOffWebsiteSuggestion(hotelId: string, id: string, version: n
 
 export {
   SHARED_LINES_NOTICE,
+  decisionLabel,
   describeRun,
   formatDay,
   formatWhen,

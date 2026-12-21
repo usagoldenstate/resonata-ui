@@ -1,7 +1,7 @@
 // Pure display helpers for website checks (no React, no fetch), so they can
 // be unit-tested. Re-exported from lib/website-checks.ts.
 
-import type { WebsiteRunSummary } from "./website-checks"
+import type { WebsiteRunSummary, WebsiteSuggestion } from "./website-checks"
 
 // ── Display helpers ─────────────────────────────────────────────────────────
 
@@ -85,5 +85,19 @@ export function isHttpsUrl(value: string): string | null {
     return null
   } catch {
     return "Enter a full address, starting with https://."
+  }
+}
+
+export function decisionLabel(card: Pick<WebsiteSuggestion, "status" | "decision">): string {
+  switch (card.status) {
+    case "retired": return "Closed automatically"
+    case "superseded": return "Replaced by a newer finding"
+    case "closed": return "Closed"
+    case "dismissed": return "Dismissed"
+    case "accepted":
+      if (card.decision === "edited") return "Accepted with an edited answer"
+      if (card.decision === "staff_override") return "Answered by staff"
+      return "Accepted"
+    default: return "Open"
   }
 }

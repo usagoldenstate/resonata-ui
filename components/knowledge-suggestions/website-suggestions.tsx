@@ -40,6 +40,7 @@ import {
   SHARED_LINES_NOTICE,
   acceptWebsiteSuggestion,
   closeWebsiteOnboarding,
+  decisionLabel,
   dismissWebsiteSuggestion,
   fetchWebsiteHandoffSummary,
   fetchWebsiteSuggestions,
@@ -100,6 +101,17 @@ export function WebsiteSuggestionsPanel({
   const [q, setQ] = useState("")
   const [pendingId, setPendingId] = useState<string | null>(null)
   // Per-card notes from the last failed action (e.g. "run a new check first").
+  // Version changes reset confirmations, but an unsaved answer belongs to the finding.
+  const [drafts, setDrafts] = useState<Record<string, { text: string; version: number; title: string }>>({})
+  const draftKey = (id: string) => `${hotelId}:${phase}:${id}`
+  const updateDraft = (card: WebsiteSuggestion, text: string | null) =>
+    setDrafts((prev) => {
+      const next = { ...prev }
+      const key = draftKey(card.id)
+      if (text === null) delete next[key]
+      else next[key] = { text, version: prev[key]?.version ?? card.version, title: card.field_label ?? "Knowledge base" }
+      return next
+    })
   const [notes, setNotes] = useState<Record<string, string>>({})
 
   useEffect(() => {
@@ -164,6 +176,7 @@ export function WebsiteSuggestionsPanel({
     setNote(card.id, null)
     try {
       const result = await act()
+      updateDraft(card, null)
       await placeCard(result.card)
       toast.success(success)
       refreshAll()
@@ -212,6 +225,8 @@ export function WebsiteSuggestionsPanel({
     <WebsiteSuggestionCard
       key={`${card.id}:${card.version}`}
       card={card}
+      draft={drafts[draftKey(card.id)]}
+      onDraft={(text) => updateDraft(card, text)}
       list={data}
       busy={pendingId === card.id}
       note={notes[card.id] ?? null}
@@ -282,6 +297,20 @@ export function WebsiteSuggestionsPanel({
           )}
         </div>
       </div>
+
+      {Object.entries(drafts).map(([key, draft]) =>
+        key.startsWith(draftKey("")) && !items.some((item) => draftKey(item.id) === key && item.status === "open") ? (
+          <div key={key} className="space-y-2 rounded-md border p-3 text-sm">
+            <p>Unsaved answer for {draft.title}. This finding is no longer in the open list shown here.</p>
+            <Textarea readOnly value={draft.text} aria-label="Unsaved answer" />
+            <Button variant="outline" size="sm" onClick={() => setDrafts((prev) => {
+              const next = { ...prev }
+              delete next[key]
+              return next
+            })}>Discard draft</Button>
+          </div>
+        ) : null,
+      )}
 
       {error && !data ? (
         <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
@@ -370,6 +399,8 @@ function StatusStrip({ list, phase }: { list: WebsiteSuggestionList; phase: Webs
 
 function WebsiteSuggestionCard({
   card,
+  draft,
+  onDraft,
   list,
   busy,
   note,
@@ -381,6 +412,8 @@ function WebsiteSuggestionCard({
   onHandOff,
 }: {
   card: WebsiteSuggestion
+  draft?: { text: string; version: number }
+  onDraft: (value: string | null) => void
   list: WebsiteSuggestionList | undefined
   busy: boolean
   note: string | null
@@ -394,8 +427,8 @@ function WebsiteSuggestionCard({
   onRestore: () => void
   onHandOff: () => void
 }) {
-  const [editing, setEditing] = useState(false)
-  const [editValue, setEditValue] = useState(card.proposed_value ?? card.current_value ?? "")
+  const editing = draft !== undefined
+  const editValue = draft?.text ?? card.proposed_value ?? card.current_value ?? ""
   const [reconciled, setReconciled] = useState<Set<string>>(new Set())
   const [resolved, setResolved] = useState<Set<string>>(new Set())
 
@@ -538,12 +571,15 @@ function WebsiteSuggestionCard({
         {editing && open && (
           <div className="space-y-2">
             <label className="block space-y-2 text-sm font-medium">
+              {draft.version !== card.version && (
+                <span className="block text-amber-700">This finding changed. Review the latest evidence before saving your answer.</span>
+              )}
               Your answer
               <Textarea
                 autoFocus
                 className="mt-2"
                 value={editValue}
-                onChange={(e) => setEditValue(e.target.value)}
+                onChange={(e) => onDraft(e.target.value)}
                 disabled={busy}
                 rows={3}
               />
@@ -557,7 +593,7 @@ function WebsiteSuggestionCard({
                 <Check />
                 Save and accept
               </Button>
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(false)}>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => onDraft(null)}>
                 Cancel
               </Button>
             </div>
@@ -589,7 +625,7 @@ function WebsiteSuggestionCard({
                 </Button>
               )}
               {card.edit_allowed && (
-                <Button size="sm" variant="outline" disabled={busy || !canEdit} onClick={() => setEditing(true)}>
+                <Button size="sm" variant="outline" disabled={busy || !canEdit} onClick={() => onDraft(editValue)}>
                   <Pencil />
                   Edit answer
                 </Button>
@@ -702,20 +738,11 @@ function BlockedReasons({
 function DecisionLine({ card }: { card: WebsiteSuggestion }) {
   const by = card.decided_by ? ` by ${card.decided_by}` : ""
   const on = card.decided_at ? ` on ${formatDay(card.decided_at)}` : ""
-  const label =
-    card.status === "closed"
-      ? "Closed. The website changed again or a newer finding replaced this one"
-      : card.decision === "edited"
-        ? "Accepted with an edited answer"
-        : card.decision === "staff_override"
-          ? "Answered by staff"
-          : card.status === "accepted"
-            ? "Accepted"
-            : "Dismissed"
+  const label = decisionLabel(card)
   return (
     <p className="text-xs text-muted-foreground">
       {label}
-      {card.status === "closed" ? "" : by}
+      {card.status === "accepted" || card.status === "dismissed" ? by : ""}
       {on}.
     </p>
   )

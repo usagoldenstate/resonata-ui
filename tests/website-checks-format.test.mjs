@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { describeRun, isHttpsUrl } from "../lib/website-checks-format.ts"
+import { decisionLabel, describeRun, isHttpsUrl } from "../lib/website-checks-format.ts"
 
 const run = (overrides) => ({
   id: "r1", trigger: "weekly", status: "succeeded", started_at: null, finished_at: null,
@@ -33,4 +33,11 @@ test("only https addresses are accepted", () => {
   assert.ok(isHttpsUrl("http://www.example.com/"))
   assert.ok(isHttpsUrl("javascript:alert(1)"))
   assert.ok(isHttpsUrl("example.com"))
+})
+
+test("automatic closures are distinct from staff decisions", () => {
+  assert.equal(decisionLabel({ status: "retired" }), "Closed automatically")
+  assert.equal(decisionLabel({ status: "superseded" }), "Replaced by a newer finding")
+  assert.equal(decisionLabel({ status: "dismissed" }), "Dismissed")
+  assert.equal(decisionLabel({ status: "accepted", decision: "edited" }), "Accepted with an edited answer")
 })

@@ -4,7 +4,7 @@
 // checks are set up. Platform admins edit (`can_edit`) and may ask for a
 // check now; everyone else with access to the hotel sees the status.
 
-import { useEffect, useRef, useState } from "react"
+import { useState } from "react"
 import useSWR, { useSWRConfig } from "swr"
 import { toast } from "sonner"
 import { ExternalLink, Globe2, Loader2, RefreshCw, Save, ScanSearch } from "lucide-react"
@@ -36,6 +36,7 @@ import {
 } from "@/lib/website-checks"
 
 type Form = {
+  config_revision: number | null
   enabled: boolean
   property_url: string
   approved_roots: string[]
@@ -45,6 +46,7 @@ type Form = {
 
 function formOf(data: WebsiteChecks): Form {
   return {
+    config_revision: data.config_revision,
     enabled: data.enabled,
     property_url: data.property_url ?? "",
     approved_roots: data.approved_roots ?? [],
@@ -116,6 +118,10 @@ export function WebsiteChecksCard({
   // The setup wizard shows the settings without the pages table.
   compact?: boolean
 }) {
+  return <WebsiteChecksForm key={hotelId} hotelId={hotelId} compact={compact} />
+}
+
+function WebsiteChecksForm({ hotelId, compact }: { hotelId: string; compact: boolean }) {
   const { mutate: globalMutate } = useSWRConfig()
   const { data, error, isLoading, mutate } = useSWR(
     websiteChecksKey(hotelId),
@@ -126,21 +132,14 @@ export function WebsiteChecksCard({
     },
   )
 
-  const [form, setForm] = useState<Form | null>(null)
+  const [draft, setForm] = useState<Form | null>(null)
   const [saving, setSaving] = useState(false)
   const [scanning, setScanning] = useState(false)
   const [pagePending, setPagePending] = useState<string | null>(null)
 
-  const savedForm = data ? JSON.stringify(formOf(data)) : null
-  const dirty = form !== null && savedForm !== null && JSON.stringify(form) !== savedForm
-  const dirtyRef = useRef(dirty)
-  dirtyRef.current = dirty
-
-  // Take the server's values unless the user is in the middle of an edit (a
-  // stale save then gets settings_changed and reloads explicitly).
-  useEffect(() => {
-    if (savedForm && !dirtyRef.current) setForm(JSON.parse(savedForm) as Form)
-  }, [savedForm])
+  // Keep the revision the user actually edited across background refreshes.
+  const form = draft ?? (data ? formOf(data) : null)
+  const dirty = draft !== null && data && JSON.stringify(draft) !== JSON.stringify(formOf(data))
 
   if (error && !data) {
     return (
@@ -170,11 +169,6 @@ export function WebsiteChecksCard({
   const ruleCount = form.approved_roots.length + form.include_urls.length + form.exclude_urls.length
   const queued = Boolean(data.scan_requested_at) || data.running
 
-  const reload = async () => {
-    const fresh = await mutate()
-    if (fresh) setForm(formOf(fresh))
-  }
-
   const save = async () => {
     setSaving(true)
     try {
@@ -184,10 +178,10 @@ export function WebsiteChecksCard({
         approved_roots: form.approved_roots,
         include_urls: form.include_urls,
         exclude_urls: form.exclude_urls,
-        config_revision: data.configured ? data.config_revision : null,
+        config_revision: form.config_revision,
       })
       await mutate(saved, { revalidate: false })
-      setForm(formOf(saved))
+      setForm(null)
       toast.success(
         saved.enabled && !data.enabled
           ? "Website checks are on. The first check is queued."
@@ -196,8 +190,8 @@ export function WebsiteChecksCard({
       void globalMutate((key) => Array.isArray(key) && key[0] === "website-suggestions" && key[1] === hotelId)
     } catch (e) {
       if (apiConflict(e)?.code === "settings_changed") {
-        toast.error("Someone else changed these settings. The latest version is loaded. Re-apply your edits.")
-        await reload()
+        toast.error("Settings changed elsewhere. Your edits are still here. Copy them before discarding to load the latest settings.")
+        await mutate()
       } else {
         toast.error(errorMessage(e))
       }
@@ -222,13 +216,24 @@ export function WebsiteChecksCard({
   const setInclusion = async (page: WebsitePageItem, inclusion: WebsitePageInclusion) => {
     setPagePending(page.id)
     try {
-      const updated = await updateWebsitePage(hotelId, page.id, inclusion)
+      const updated = await updateWebsitePage(hotelId, page.id, inclusion, form.config_revision)
+      const applyPage = <T extends Pick<Form, "include_urls" | "exclude_urls">>(current: T) => ({
+        ...current,
+        config_revision: updated.config_revision,
+        include_urls: current.include_urls.filter((url) => url !== page.url || inclusion === "included"),
+        exclude_urls: current.exclude_urls.filter((url) => url !== page.url || inclusion === "excluded"),
+      })
+      setForm((current) => current && applyPage(current))
       await mutate(
         (current) =>
-          current && { ...current, pages: current.pages.map((p) => (p.id === updated.id ? updated : p)) },
+          current && {
+            ...applyPage(current),
+            pages: current.pages.map((p) => (p.id === updated.id ? updated : p)),
+          },
         { revalidate: false },
       )
     } catch (e) {
+      if (apiConflict(e)?.code === "settings_changed") await mutate()
       toast.error(errorMessage(e))
     } finally {
       setPagePending(null)
@@ -360,12 +365,12 @@ export function WebsiteChecksCard({
             type="button"
             size="sm"
             onClick={() => void save()}
-            disabled={saving || Boolean(urlProblem) || needsUrl}
+            disabled={saving || pagePending !== null || Boolean(urlProblem) || needsUrl}
           >
             {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
             {saving ? "Saving..." : "Save changes"}
           </Button>
-          <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setForm(formOf(data))}>
+          <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setForm(null)}>
             Discard changes
           </Button>
         </div>
@@ -409,7 +414,7 @@ export function WebsiteChecksCard({
         </div>
       )}
 
-      {!compact && <PagesTable pages={data.pages} canEdit={canEdit} pendingId={pagePending} onChange={setInclusion} />}
+      {!compact && <PagesTable pages={data.pages} canEdit={canEdit && !saving} pendingId={pagePending} onChange={setInclusion} />}
     </Shell>
   )
 }
@@ -525,7 +530,7 @@ function PagesTable({
                       value={page.inclusion}
                       onValueChange={(value) => onChange(page, value as WebsitePageInclusion)}
                       options={INCLUSION_OPTIONS}
-                      disabled={pendingId === page.id}
+                      disabled={pendingId !== null}
                       className="w-36"
                     />
                     {pendingId === page.id ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /> : null}
