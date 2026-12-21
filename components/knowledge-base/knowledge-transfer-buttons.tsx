@@ -5,7 +5,8 @@
 // KnowledgeExport (GET /knowledge/export); Import POSTs it back verbatim to
 // /knowledge/import, which replaces the hotel's KB in one transaction. Only
 // format/version are pre-checked here, for a friendly preview — the backend
-// is the real validator.
+// is the real validator. The import sends the DESTINATION hotel's loaded KB
+// revision as If-Match, so it never replaces a version nobody here has seen.
 
 import { useRef, useState } from "react"
 import { Download, Upload } from "lucide-react"
@@ -21,7 +22,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { api, ApiError } from "@/lib/api"
+import {
+  api,
+  ApiError,
+  fetchHotelKnowledge,
+  importHotelKnowledge,
+  isKbRevisionConflict,
+  type KbRevision,
+} from "@/lib/api"
 
 const EXPORT_FORMAT = "resonata.knowledge_base"
 const EXPORT_VERSION = 1
@@ -53,12 +61,17 @@ export function KnowledgeTransferButtons({
   hotelName,
   hasUnsavedChanges,
   disabled,
+  getRevision,
   onImported,
 }: {
   hotelId: string
   hotelName: string | undefined
   hasUnsavedChanges: boolean
   disabled: boolean
+  // The revision the page loaded for this hotel. When the page has none, the
+  // current revision is fetched right before the import.
+  getRevision?: () => KbRevision
+  // Also used to reload after a refused import.
   onImported: () => void
 }) {
   const fileInput = useRef<HTMLInputElement>(null)
@@ -118,14 +131,21 @@ export function KnowledgeTransferButtons({
     if (!pending) return
     setImporting(true)
     try {
-      const entries = await api<unknown[]>(
-        `/api/v1/admin/hotels/${hotelId}/knowledge/import`,
-        { method: "POST", body: pending },
-      )
+      const revision =
+        getRevision?.() ?? (await fetchHotelKnowledge(hotelId)).revision
+      const { entries } = await importHotelKnowledge(hotelId, pending, revision)
       toast.success(`Imported ${entries.length} sections.`)
       setPending(null)
       onImported()
     } catch (e) {
+      if (isKbRevisionConflict(e)) {
+        setPending(null)
+        toast.error(
+          "The knowledge base changed since you opened it, for example an accepted website change. Nothing was imported. Reload to see the latest version, then import again.",
+          { action: { label: "Reload", onClick: onImported }, duration: 15000 },
+        )
+        return
+      }
       toast.error(`Import failed: ${errorText(e)}`)
     } finally {
       setImporting(false)

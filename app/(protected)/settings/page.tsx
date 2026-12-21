@@ -55,6 +55,7 @@ import { Sidebar } from "@/components/sidebar"
 import { SetupHealthCard } from "@/components/hotel-setup/setup-health-card"
 import { LeadDeliveryCard } from "@/components/lead-delivery-card"
 import { SelfServiceBlockedDatesCard } from "@/components/self-service-blocked-dates-card"
+import { WebsiteChecksCard } from "@/components/website-checks-card"
 import { OperaCancellationCard } from "@/components/opera-cancellation-card"
 import { OperaReservationChangeCard } from "@/components/opera-reservation-change-card"
 import { StaynTouchCancellationCard } from "@/components/stayntouch-cancellation-card"
@@ -792,6 +793,7 @@ export default function SettingsPage() {
                       onSaved={setDetail}
                     />
                   )}
+                  {hotelId && <WebsiteChecksCard hotelId={hotelId} />}
                 </div>
               </TabsContent>
               <TabsContent value="delivery">

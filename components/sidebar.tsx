@@ -101,7 +101,9 @@ export function Sidebar() {
     ([, hid]) => fetchKbSuggestionCounts({ hotel_id: hid }),
   )
   const badgeCount = (badge: NavItem["badge"]): number =>
-    badge === "kbSuggestions" ? kbCounts?.open ?? 0 : 0
+    // Caller questions plus weekly website findings (first review excluded
+    // by the backend).
+    badge === "kbSuggestions" ? (kbCounts?.open ?? 0) + (kbCounts?.website_open ?? 0) : 0
   const scopeValue = scope ? (scope.kind === "hotel" ? `hotel:${scope.hotelId}` : `org:${scope.organizationId}`) : ""
   const independentHotels = hotels.filter((h) => !h.organization_id)
   const { isPlatformAdmin } = useCurrentUser()

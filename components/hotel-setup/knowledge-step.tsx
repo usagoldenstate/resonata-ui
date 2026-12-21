@@ -5,16 +5,20 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { ExternalLink, Loader2, Sparkles } from "lucide-react"
+import { ExternalLink, Loader2, RefreshCw, Sparkles } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
+  KB_CHANGED_MESSAGE,
   fetchHotelKnowledge,
+  isKbRevisionConflict,
   patchSetupProgress,
   replaceHotelKnowledge,
   type HotelKnowledgeEntry,
+  type KbRevision,
 } from "@/lib/api"
+import { WebsiteChecksCard } from "@/components/website-checks-card"
 import { sectionsToEntries } from "@/lib/knowledge-serialize"
 import { researchProperty, type ResearchSection } from "@/lib/research"
 import { defaultSections } from "@/components/knowledge-base/knowledge-base-tab"
@@ -42,19 +46,31 @@ export function KnowledgeStep({ ctx }: { ctx: StepContext }) {
   const [researching, setResearching] = React.useState(false)
   const [draft, setDraft] = React.useState<ResearchSection[] | null>(null)
   const [existing, setExisting] = React.useState<HotelKnowledgeEntry[] | null>(null)
+  // The KB revision loaded above, sent as If-Match on save.
+  const [revision, setRevision] = React.useState<KbRevision>(null)
+  const [revisionConflict, setRevisionConflict] = React.useState(false)
+  const [loadNonce, setLoadNonce] = React.useState(0)
+  // Saved from this step during this visit: offer website checks before moving on.
+  const [justSaved, setJustSaved] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
   React.useEffect(() => {
     const controller = new AbortController()
     fetchHotelKnowledge(hotelId, { signal: controller.signal })
-      .then(setExisting)
+      .then(({ entries, revision }) => {
+        setExisting(entries)
+        setRevision(revision)
+      })
       .catch((e) => {
         if (isAbortError(e)) return
         setExisting([])
       })
     return () => controller.abort()
-  }, [hotelId])
+  }, [hotelId, loadNonce])
+
+  // Website checks are offered once the knowledge base has been saved.
+  const kbSaved = justSaved || (existing !== null && existing.length > 0)
 
   const research = async () => {
     if (!query.trim()) {
@@ -88,12 +104,22 @@ export function KnowledgeStep({ ctx }: { ctx: StepContext }) {
       const entries = sectionsToEntries(
         draft as unknown as Parameters<typeof sectionsToEntries>[0],
       )
-      await replaceHotelKnowledge(hotelId, entries)
+      const saved = await replaceHotelKnowledge(hotelId, entries, revision)
+      setRevision(saved.revision)
+      setExisting(saved.entries)
+      setRevisionConflict(false)
       await patchSetupProgress(hotelId, { step: "knowledge", status: "done" })
       await reload()
-      goNext()
+      setDraft(null)
+      setJustSaved(true)
     } catch (e) {
-      setError(describeApiError(e))
+      if (isKbRevisionConflict(e)) {
+        // The research draft stays; only a reload refreshes the revision.
+        setRevisionConflict(true)
+        setError(KB_CHANGED_MESSAGE)
+      } else {
+        setError(describeApiError(e))
+      }
     } finally {
       setSaving(false)
     }
@@ -154,6 +180,21 @@ export function KnowledgeStep({ ctx }: { ctx: StepContext }) {
                 </li>
               ))}
             </ul>
+            {revisionConflict ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setRevisionConflict(false)
+                  setError(null)
+                  setLoadNonce((n) => n + 1)
+                }}
+              >
+                <RefreshCw className="mr-2 h-4 w-4" />
+                Reload the saved knowledge base
+              </Button>
+            ) : null}
             {existing && existing.length > 0 ? (
               <Notice tone="warn">
                 This hotel already has {existing.length} saved knowledge{" "}
@@ -164,8 +205,15 @@ export function KnowledgeStep({ ctx }: { ctx: StepContext }) {
               {saving ? "Saving…" : "Save to knowledge base"}
             </Button>
           </div>
+        ) : justSaved ? (
+          <Notice tone="success">
+            Saved to the knowledge base. Everything is reviewable and editable on the
+            Knowledge Base page.
+          </Notice>
         ) : null}
       </StepCard>
+
+      {kbSaved ? <WebsiteChecksCard hotelId={hotelId} compact /> : null}
 
       <StepCard title="Or add it by hand later">
         <p className="text-xs leading-relaxed text-muted-foreground">
@@ -198,7 +246,9 @@ export function KnowledgeStep({ ctx }: { ctx: StepContext }) {
       <StepNav
         onBack={goBack}
         hasBack={hasBack}
-        onSkip={() => mark("skipped")}
+        onNext={justSaved ? goNext : undefined}
+        nextLabel="Continue"
+        onSkip={justSaved ? undefined : () => mark("skipped")}
         saving={saving}
         error={error}
         skipLabel="Skip for now"

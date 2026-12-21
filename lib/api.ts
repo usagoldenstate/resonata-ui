@@ -71,7 +71,13 @@ export function withQuery(path: string, params: Record<string, QueryValue>): str
 // header, and non-2xx -> ApiError (clearing the stored scope on a 401).
 async function send(
   path: string,
-  init: { method: string; body?: BodyInit; json: boolean; signal?: AbortSignal },
+  init: {
+    method: string
+    body?: BodyInit
+    json: boolean
+    signal?: AbortSignal
+    headers?: Record<string, string>
+  },
 ): Promise<Response> {
   if (!env.apiUrl) {
     throw new ApiError(
@@ -82,6 +88,7 @@ async function send(
   }
   const url = `${env.apiUrl.replace(/\/$/, "")}${path}`
   const headers: Record<string, string> = {
+    ...init.headers,
     "ngrok-skip-browser-warning": "true",
   }
   // FormData bodies set their own multipart Content-Type (with boundary).
@@ -118,6 +125,15 @@ async function send(
 }
 
 export async function api<T = unknown>(path: string, opts: Options = {}): Promise<T> {
+  return (await apiWithResponse<T>(path, opts)).data
+}
+
+// api() that also sends extra request headers (e.g. If-Match) and hands back
+// the response headers (e.g. ETag). Same base URL, auth and ApiError rules.
+export async function apiWithResponse<T = unknown>(
+  path: string,
+  opts: Options & { headers?: Record<string, string> } = {},
+): Promise<{ data: T; headers: Headers }> {
   const method = opts.method ?? "GET"
   const body = opts.body !== undefined ? JSON.stringify(opts.body) : undefined
   if (body !== undefined) checkKnowledgeWrite(method, path, body)
@@ -126,11 +142,32 @@ export async function api<T = unknown>(path: string, opts: Options = {}): Promis
     body,
     json: true,
     signal: opts.signal,
+    headers: opts.headers,
   })
   if (opts.parseJson === false) {
-    return undefined as T
+    return { data: undefined as T, headers: res.headers }
   }
-  return (await res.json()) as T
+  return { data: (await res.json()) as T, headers: res.headers }
+}
+
+// The `{"detail": {"code", "message", ...}}` body of a structured conflict
+// (409 / 412 / 428), or null when the error is something else.
+export type ApiConflict = { code: string; message: string; [key: string]: unknown }
+
+export function apiConflict(error: unknown): ApiConflict | null {
+  if (!(error instanceof ApiError)) return null
+  const detail = (error.body as { detail?: unknown } | undefined)?.detail
+  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    const d = detail as Record<string, unknown>
+    if (typeof d.code === "string") {
+      return {
+        ...d,
+        code: d.code,
+        message: typeof d.message === "string" ? d.message : "",
+      }
+    }
+  }
+  return null
 }
 
 function streamable(res: Response): Response {
@@ -1204,24 +1241,60 @@ export type HotelKnowledgeEntry = {
   sort_order: number
 }
 
-export function fetchHotelKnowledge(
+// The knowledge base revision is the `ETag` of GET /knowledge (`"kb-<n>"`).
+// Every KB write sends it back as `If-Match`, so a write made against an old
+// copy (for example after an accepted website change) is refused with 412
+// instead of silently undoing the newer version. null = the backend sent none.
+export type KbRevision = string | null
+
+export const KB_CHANGED_MESSAGE =
+  "The knowledge base changed since you opened it, for example an accepted website change. Your edits are still here. Reload to see the latest version, then re-apply them."
+
+// 412 kb_changed (stale revision) or 428 revision_required (none sent): the
+// caller must reload the knowledge base before writing. Never resubmit.
+export function isKbRevisionConflict(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 412 || error.status === 428)
+}
+
+export function kbRevisionHeaders(revision: KbRevision): Record<string, string> {
+  return revision ? { "If-Match": revision } : {}
+}
+
+export async function fetchHotelKnowledge(
   hotelId: string,
   opts: Pick<Options, "signal"> = {},
-) {
-  return api<HotelKnowledgeEntry[]>(
+): Promise<{ entries: HotelKnowledgeEntry[]; revision: KbRevision }> {
+  const { data, headers } = await apiWithResponse<HotelKnowledgeEntry[]>(
     `/api/v1/admin/hotels/${hotelId}/knowledge`,
     opts,
   )
+  return { entries: data, revision: headers.get("ETag") }
 }
 
-export function replaceHotelKnowledge(
+export async function replaceHotelKnowledge(
   hotelId: string,
   entries: HotelKnowledgeEntry[],
-) {
-  return api<HotelKnowledgeEntry[]>(`/api/v1/admin/hotels/${hotelId}/knowledge`, {
-    method: "PUT",
-    body: { entries },
-  })
+  revision: KbRevision,
+): Promise<{ entries: HotelKnowledgeEntry[]; revision: KbRevision }> {
+  const { data, headers } = await apiWithResponse<HotelKnowledgeEntry[]>(
+    `/api/v1/admin/hotels/${hotelId}/knowledge`,
+    { method: "PUT", body: { entries }, headers: kbRevisionHeaders(revision) },
+  )
+  return { entries: data, revision: headers.get("ETag") }
+}
+
+// Replace the whole KB from an export file. `revision` must be the one loaded
+// for THIS (destination) hotel, never the file's source hotel.
+export async function importHotelKnowledge(
+  hotelId: string,
+  file: unknown,
+  revision: KbRevision,
+): Promise<{ entries: unknown[]; revision: KbRevision }> {
+  const { data, headers } = await apiWithResponse<unknown[]>(
+    `/api/v1/admin/hotels/${hotelId}/knowledge/import`,
+    { method: "POST", body: file, headers: kbRevisionHeaders(revision) },
+  )
+  return { entries: data, revision: headers.get("ETag") }
 }
 
 // ── Room types (wizard's catalog step) ──────────────────────────────────────
@@ -2100,7 +2173,11 @@ export type KbSuggestionKind = "gap" | "confirm" | "verify" | "incorrect"
 
 // `open` counts gaps, verification and incorrect answers (the sidebar badge); open "please confirm"
 // items are counted apart in `confirm`.
-export type KbSuggestionCounts = Record<KbSuggestionStatus, number> & { confirm: number }
+// `website_open`: open weekly website-check cards (first review excluded).
+export type KbSuggestionCounts = Record<KbSuggestionStatus, number> & {
+  confirm: number
+  website_open?: number
+}
 
 export type KbSuggestion = {
   id: string

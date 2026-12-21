@@ -2,11 +2,18 @@
 
 import { Suspense, useState, useEffect, useRef, useMemo } from "react"
 import { useSearchParams } from "next/navigation"
-import { Save, Check, AlertCircle } from "lucide-react"
+import { Save, Check, AlertCircle, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Sidebar } from "@/components/sidebar"
-import { api, ApiError } from "@/lib/api"
+import {
+  ApiError,
+  KB_CHANGED_MESSAGE,
+  apiWithResponse,
+  isKbRevisionConflict,
+  kbRevisionHeaders,
+  type KbRevision,
+} from "@/lib/api"
 import { useHotel } from "@/lib/hotel-context"
 import { useCurrentUser } from "@/lib/current-user-context"
 import { KnowledgeTransferButtons } from "@/components/knowledge-base/knowledge-transfer-buttons"
@@ -55,6 +62,13 @@ function KnowledgeBasePageInner() {
   // Bumped after a platform-admin import so the load effect re-fetches the
   // freshly written knowledge base.
   const [reloadNonce, setReloadNonce] = useState(0)
+  // The KB revision (ETag) this page loaded or last saved. Sent as If-Match
+  // so a save never overwrites a newer version (e.g. an accepted website
+  // change). Ref, not state: the save handler must read the latest value.
+  const revisionRef = useRef<KbRevision>(null)
+  // A save was refused because the KB changed underneath us. The draft is
+  // kept; only an explicit Reload replaces it.
+  const [revisionConflict, setRevisionConflict] = useState(false)
 
   // Saved-baseline JSON of the KB. We compare against the current serialization
   // to detect unsaved edits. Null while loading or before first successful load
@@ -78,12 +92,15 @@ function KnowledgeBasePageInner() {
     setLoadState("loading")
     setLoadError(null)
     setSavedEntriesJson(null)
+    setRevisionConflict(false)
+    revisionRef.current = null
     ;(async () => {
       try {
-        const entries = await api<KnowledgeEntry[]>(
+        const { data: entries, headers } = await apiWithResponse<KnowledgeEntry[]>(
           `/api/v1/admin/hotels/${hotelId}/knowledge`,
         )
         if (cancelled) return
+        revisionRef.current = headers.get("ETag")
         // The serializer uses structurally-identical but nominally-distinct
         // Section types; cast rather than duplicate the definitions.
         const hydrated = entriesToSections(
@@ -204,10 +221,12 @@ function KnowledgeBasePageInner() {
     setSaveError(null)
     try {
       const entries = sectionsToEntries(data.sections)
-      const saved = await api<KnowledgeEntry[]>(`/api/v1/admin/hotels/${hotelId}/knowledge`, {
-        method: "PUT",
-        body: { entries },
-      })
+      const { data: saved, headers } = await apiWithResponse<KnowledgeEntry[]>(
+        `/api/v1/admin/hotels/${hotelId}/knowledge`,
+        { method: "PUT", body: { entries }, headers: kbRevisionHeaders(revisionRef.current) },
+      )
+      revisionRef.current = headers.get("ETag")
+      setRevisionConflict(false)
       const stamped = new Map(saved.map(e => [e.topic, e.structured_content as Section]))
       const sections = data.sections.map(s => stamped.get(s.id) ?? s)
       setSavedEntriesJson(JSON.stringify(sectionsToEntries(sections)))
@@ -218,6 +237,13 @@ function KnowledgeBasePageInner() {
       // saves can show the indicator again.
       setTimeout(() => setSaveState((s) => (s === "saved" ? "idle" : s)), 3000)
     } catch (e) {
+      if (isKbRevisionConflict(e)) {
+        // Keep the draft exactly as it is; the user decides when to reload.
+        setRevisionConflict(true)
+        setSaveError(KB_CHANGED_MESSAGE)
+        setSaveState("error")
+        return
+      }
       setSaveError(
         e instanceof ApiError && e.status === 413
           ? "The server rejected the size of this knowledge base. Your edits are still here. Shorten long entries and save again."
@@ -310,6 +336,7 @@ function KnowledgeBasePageInner() {
                   hotelName={hotel?.display_name}
                   hasUnsavedChanges={kbDirty}
                   disabled={loadState !== "ready" || saveState === "saving"}
+                  getRevision={() => revisionRef.current}
                   onImported={() => setReloadNonce((n) => n + 1)}
                 />
               )}
@@ -322,6 +349,28 @@ function KnowledgeBasePageInner() {
               <p className="text-xs text-destructive max-w-md text-right leading-relaxed">
                 {saveError}
               </p>
+            )}
+            {revisionConflict && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (
+                    kbDirty &&
+                    !window.confirm(
+                      "Reloading replaces your unsaved edits with the latest saved version. Copy anything you want to keep first. Reload now?",
+                    )
+                  ) {
+                    return
+                  }
+                  setSaveState("idle")
+                  setSaveError(null)
+                  setReloadNonce((n) => n + 1)
+                }}
+              >
+                <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                Reload
+              </Button>
             )}
           </div>
         </div>
