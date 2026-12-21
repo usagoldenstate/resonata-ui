@@ -22,7 +22,7 @@ async function mount(path, name, initial, api = {}) {
   }).outputText
   const mod = new Module(file)
   let data = initial
-  const render = () => React.createElement(mod.exports[name], { hotelId: "h1", phase: "weekly" })
+  const render = () => React.createElement(mod.exports[name], { hotelId: "h1" })
   const mutate = async next => {
     if (next) data = typeof next === "function" ? next(data) : next
     tree.update(render())
@@ -62,7 +62,7 @@ test("page changes advance the revision without losing unsaved settings", async 
 })
 
 const card = {
-  id: "1", version: 1, field_label: "Parking", phase: "weekly", kind: "direct", status: "open",
+  id: "1", version: 1, field_label: "Parking", kind: "direct", status: "open",
   proposed_value: "Four", evidence: [], edit_allowed: true, accept_allowed: true,
 }
 const list = item => ({ items: [item], counts: { open: 1 }, enabled: true })

@@ -42,8 +42,6 @@ export type WebsitePageItem = {
   last_changed_at: string | null
 }
 
-export type WebsiteOnboardingStatus = "not_started" | "first_review" | "handed_off"
-
 export type WebsiteChecks = {
   hotel_id: string
   configured: boolean
@@ -53,7 +51,6 @@ export type WebsiteChecks = {
   include_urls: string[]
   exclude_urls: string[]
   config_revision: number | null
-  onboarding_status: WebsiteOnboardingStatus
   next_run_at: string | null
   scan_requested_at: string | null
   running: boolean
@@ -72,17 +69,6 @@ export type WebsiteChecksUpdate = {
   include_urls: string[]
   exclude_urls: string[]
   config_revision: number | null
-}
-
-export type WebsiteHandoffSummary = {
-  pages_selected: number
-  pages_checked: number
-  pages_needing_manual_check: { url: string; problem: string | null }[]
-  differences_found: number
-  decided: number
-  handed_to_hotel: number
-  open: number
-  text: string
 }
 
 function base(hotelId: string) {
@@ -120,20 +106,8 @@ export function updateWebsitePage(
   })
 }
 
-export function closeWebsiteOnboarding(hotelId: string) {
-  return api<{ summary: WebsiteHandoffSummary }>(`${base(hotelId)}/close-onboarding`, {
-    method: "POST",
-    body: {},
-  })
-}
-
-export function fetchWebsiteHandoffSummary(hotelId: string) {
-  return api<WebsiteHandoffSummary>(`${base(hotelId)}/handoff-summary`)
-}
-
 // ── Review cards ────────────────────────────────────────────────────────────
 
-export type WebsiteSuggestionPhase = "weekly" | "first_review"
 export type WebsiteSuggestionStatus = "open" | "accepted" | "dismissed" | "closed"
 
 export type WebsiteEvidence = {
@@ -148,7 +122,6 @@ export type WebsiteEvidence = {
 export type WebsiteSuggestion = {
   id: string
   version: number
-  phase: WebsiteSuggestionPhase
   status: WebsiteSuggestionStatus | "retired" | "superseded"
   kind: "direct" | "needs_confirmation" | "editor"
   section_id: string | null
@@ -167,7 +140,7 @@ export type WebsiteSuggestion = {
   editor_link: string | null
   created_at: string
   updated_at: string
-  decision: null | "accepted" | "edited" | "dismissed" | "staff_override"
+  decision: null | "accepted" | "edited" | "dismissed"
   applied_value: string | null
   decided_at: string | null
   decided_by: string | null
@@ -175,8 +148,7 @@ export type WebsiteSuggestion = {
 
 export type WebsiteSuggestionList = {
   items: WebsiteSuggestion[]
-  counts: { open: number; needs_confirmation: number; first_review_open: number }
-  onboarding_status: WebsiteOnboardingStatus
+  counts: { open: number; needs_confirmation: number }
   enabled: boolean
   paused: boolean
   shared_lines: boolean
@@ -186,13 +158,12 @@ export type WebsiteSuggestionList = {
 
 export type WebsiteSuggestionQuery = {
   hotel_id: string
-  phase: WebsiteSuggestionPhase
   status: WebsiteSuggestionStatus
   q?: string
 }
 
 export function websiteSuggestionsKey(params: WebsiteSuggestionQuery) {
-  return ["website-suggestions", params.hotel_id, params.phase, params.status, params.q ?? ""] as const
+  return ["website-suggestions", params.hotel_id, params.status, params.q ?? ""] as const
 }
 
 export function fetchWebsiteSuggestions(params: WebsiteSuggestionQuery) {
@@ -226,13 +197,6 @@ export function dismissWebsiteSuggestion(hotelId: string, id: string, version: n
 
 export function restoreWebsiteSuggestion(hotelId: string, id: string, version: number) {
   return api<{ card: WebsiteSuggestion }>(action(hotelId, id, "restore"), {
-    method: "POST",
-    body: { version },
-  })
-}
-
-export function handOffWebsiteSuggestion(hotelId: string, id: string, version: number) {
-  return api<{ card: WebsiteSuggestion }>(action(hotelId, id, "hand-off"), {
     method: "POST",
     body: { version },
   })

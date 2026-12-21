@@ -96,7 +96,6 @@ export function decisionLabel(card: Pick<WebsiteSuggestion, "status" | "decision
     case "dismissed": return "Dismissed"
     case "accepted":
       if (card.decision === "edited") return "Accepted with an edited answer"
-      if (card.decision === "staff_override") return "Answered by staff"
       return "Accepted"
     default: return "Open"
   }

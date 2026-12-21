@@ -1,7 +1,6 @@
 "use client"
 
-// KB Suggestions → "From your website" (weekly cards, every editor) and
-// "First website review" (platform admins while the hotel is onboarding).
+// KB Suggestions → "From your website": website findings for every editor.
 // A card shows what the agent says today, the proposed answer and the exact
 // website quotes. Only a person accepts; nothing changes on its own.
 
@@ -20,7 +19,6 @@ import {
   RotateCcw,
   ScanSearch,
   Search,
-  Send,
   X,
 } from "lucide-react"
 
@@ -37,13 +35,10 @@ import { kbSuggestionCountsKey } from "@/lib/kb-suggestions"
 import {
   SHARED_LINES_NOTICE,
   acceptWebsiteSuggestion,
-  closeWebsiteOnboarding,
   decisionLabel,
   dismissWebsiteSuggestion,
-  fetchWebsiteHandoffSummary,
   fetchWebsiteSuggestions,
   formatDay,
-  handOffWebsiteSuggestion,
   requestWebsiteScan,
   restoreWebsiteSuggestion,
   websiteChecksKey,
@@ -51,7 +46,6 @@ import {
   type WebsiteEvidence,
   type WebsiteSuggestion,
   type WebsiteSuggestionList,
-  type WebsiteSuggestionPhase,
   type WebsiteSuggestionStatus,
 } from "@/lib/website-checks"
 
@@ -71,28 +65,16 @@ const EMPTY: Record<WebsiteSuggestionStatus, string> = {
 
 const WEB_URL = /^https?:\/\//i
 
-function plural(n: number, one: string, many: string) {
-  return `${n.toLocaleString()} ${n === 1 ? one : many}`
-}
-
-// Weekly open list, also read by the page for its tab counts and onboarding state.
+// Open list, also read by the page for its tab count.
 export function useWebsiteOverview(hotelId: string | null) {
   return useSWR(
-    hotelId ? websiteSuggestionsKey({ hotel_id: hotelId, phase: "weekly", status: "open" }) : null,
-    ([, hid]) => fetchWebsiteSuggestions({ hotel_id: hid, phase: "weekly", status: "open" }),
+    hotelId ? websiteSuggestionsKey({ hotel_id: hotelId, status: "open" }) : null,
+    ([, hid]) => fetchWebsiteSuggestions({ hotel_id: hid, status: "open" }),
     { refreshInterval: 60000 },
   )
 }
 
-export function WebsiteSuggestionsPanel({
-  hotelId,
-  phase,
-  onOnboardingClosed,
-}: {
-  hotelId: string
-  phase: WebsiteSuggestionPhase
-  onOnboardingClosed?: () => void
-}) {
+export function WebsiteSuggestionsPanel({ hotelId }: { hotelId: string }) {
   const { mutate: globalMutate } = useSWRConfig()
   const [status, setStatus] = useState<WebsiteSuggestionStatus>("open")
   const [query, setQuery] = useState("")
@@ -101,7 +83,7 @@ export function WebsiteSuggestionsPanel({
   // Per-card notes from the last failed action (e.g. "run a new check first").
   // Version changes reset confirmations, but an unsaved answer belongs to the finding.
   const [drafts, setDrafts] = useState<Record<string, { text: string; version: number; title: string }>>({})
-  const draftKey = (id: string) => `${hotelId}:${phase}:${id}`
+  const draftKey = (id: string) => `${hotelId}:${id}`
   const updateDraft = (card: WebsiteSuggestion, text: string | null) =>
     setDrafts((prev) => {
       const next = { ...prev }
@@ -117,7 +99,7 @@ export function WebsiteSuggestionsPanel({
     return () => clearTimeout(timer)
   }, [query])
 
-  const params = { hotel_id: hotelId, phase, status, q: q || undefined }
+  const params = { hotel_id: hotelId, status, q: q || undefined }
   const { data, error, isLoading, mutate } = useSWR(
     websiteSuggestionsKey(params),
     () => fetchWebsiteSuggestions(params),
@@ -128,18 +110,17 @@ export function WebsiteSuggestionsPanel({
     void globalMutate((key) => Array.isArray(key) && key[0] === "website-suggestions" && key[1] === hotelId)
     void globalMutate(kbSuggestionCountsKey(hotelId))
     void globalMutate(websiteChecksKey(hotelId))
-    if (phase === "first_review") void globalMutate(["website-handoff", hotelId])
   }
 
   // Put the server's version of a card into the list (or drop it when it no
-  // longer belongs to this filter / phase).
+  // longer belongs to this filter).
   const placeCard = async (card: WebsiteSuggestion) => {
     await mutate(
       (current) =>
         current && {
           ...current,
           items:
-            card.status === status && card.phase === phase
+            card.status === status
               ? current.items.map((c) => (c.id === card.id ? card : c))
               : current.items.filter((c) => c.id !== card.id),
         },
@@ -209,15 +190,6 @@ export function WebsiteSuggestionsPanel({
   }
 
   const items = useMemo(() => data?.items ?? [], [data])
-  const groups = useMemo(() => {
-    if (phase !== "first_review") return null
-    const map = new Map<string, WebsiteSuggestion[]>()
-    for (const card of items) {
-      const title = card.section_title ?? "Other"
-      map.set(title, [...(map.get(title) ?? []), card])
-    }
-    return [...map.entries()]
-  }, [items, phase])
 
   const renderCard = (card: WebsiteSuggestion) => (
     <WebsiteSuggestionCard
@@ -228,7 +200,6 @@ export function WebsiteSuggestionsPanel({
       list={data}
       busy={pendingId === card.id}
       note={notes[card.id] ?? null}
-      firstReview={phase === "first_review"}
       onScanNow={() => void scanNow()}
       onAccept={(body, wasEdited) =>
         void run(
@@ -243,25 +214,12 @@ export function WebsiteSuggestionsPanel({
       onRestore={() =>
         void run(card, () => restoreWebsiteSuggestion(hotelId, card.id, card.version), "Restored to Open.")
       }
-      onHandOff={() =>
-        void run(card, () => handOffWebsiteSuggestion(hotelId, card.id, card.version), "Handed to the hotel. It is now in their weekly list.")
-      }
     />
   )
 
   return (
     <div className="space-y-5">
-      {data && <StatusStrip list={data} phase={phase} />}
-
-      {phase === "first_review" && (
-        <HandoffPanel
-          hotelId={hotelId}
-          onClosed={() => {
-            refreshAll()
-            onOnboardingClosed?.()
-          }}
-        />
-      )}
+      {data && <StatusStrip list={data} />}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Tabs value={status} onValueChange={(v) => setStatus(v as WebsiteSuggestionStatus)}>
@@ -271,7 +229,7 @@ export function WebsiteSuggestionsPanel({
                 {f.label}
                 {f.value === "open" && data ? (
                   <span className="ml-1 text-xs text-muted-foreground">
-                    {(phase === "first_review" ? data.counts.first_review_open : data.counts.open).toLocaleString()}
+                    {data.counts.open.toLocaleString()}
                   </span>
                 ) : null}
               </TabsTrigger>
@@ -336,25 +294,12 @@ export function WebsiteSuggestionsPanel({
         </Card>
       ) : null}
 
-      {groups ? (
-        <div className="space-y-6">
-          {groups.map(([title, cards]) => (
-            <section key={title} className="space-y-3">
-              <h3 className="text-sm font-semibold text-foreground">
-                {title} <span className="font-normal text-muted-foreground">({cards.length})</span>
-              </h3>
-              {cards.map(renderCard)}
-            </section>
-          ))}
-        </div>
-      ) : (
-        <div className="space-y-4">{items.map(renderCard)}</div>
-      )}
+      <div className="space-y-4">{items.map(renderCard)}</div>
     </div>
   )
 }
 
-function StatusStrip({ list, phase }: { list: WebsiteSuggestionList; phase: WebsiteSuggestionPhase }) {
+function StatusStrip({ list }: { list: WebsiteSuggestionList }) {
   const run = list.last_run
   return (
     <div className="space-y-2">
@@ -385,11 +330,6 @@ function StatusStrip({ list, phase }: { list: WebsiteSuggestionList; phase: Webs
           </span>
         </p>
         {run && run.status !== "succeeded" ? <RunLine run={run} label="Latest check" /> : null}
-        {phase === "first_review" && (
-          <p className="text-sm text-muted-foreground">
-            Only Resonata sees this list. These findings are not in the hotel&apos;s count.
-          </p>
-        )}
       </div>
     </div>
   )
@@ -402,12 +342,10 @@ function WebsiteSuggestionCard({
   list,
   busy,
   note,
-  firstReview,
   onScanNow,
   onAccept,
   onDismiss,
   onRestore,
-  onHandOff,
 }: {
   card: WebsiteSuggestion
   draft?: { text: string; version: number }
@@ -415,7 +353,6 @@ function WebsiteSuggestionCard({
   list: WebsiteSuggestionList | undefined
   busy: boolean
   note: string | null
-  firstReview: boolean
   onScanNow: () => void
   onAccept: (
     body: { value?: string },
@@ -423,7 +360,6 @@ function WebsiteSuggestionCard({
   ) => void
   onDismiss: () => void
   onRestore: () => void
-  onHandOff: () => void
 }) {
   const editing = draft !== undefined
   const editValue = draft?.text ?? card.proposed_value ?? card.current_value ?? ""
@@ -571,12 +507,6 @@ function WebsiteSuggestionCard({
                 <X />
                 Dismiss
               </Button>
-              {firstReview && (
-                <Button size="sm" variant="outline" disabled={busy} onClick={onHandOff}>
-                  <Send />
-                  Hand to hotel
-                </Button>
-              )}
             </>
           ) : card.status === "dismissed" ? (
             <Button size="sm" variant="outline" disabled={busy} onClick={onRestore}>
@@ -679,84 +609,5 @@ function DecisionLine({ card }: { card: WebsiteSuggestion }) {
       {card.status === "accepted" || card.status === "dismissed" ? by : ""}
       {on}.
     </p>
-  )
-}
-
-function HandoffPanel({ hotelId, onClosed }: { hotelId: string; onClosed: () => void }) {
-  const { data, error, mutate } = useSWR(["website-handoff", hotelId] as const, ([, hid]) =>
-    fetchWebsiteHandoffSummary(hid),
-  )
-  const [closing, setClosing] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
-
-  const close = async () => {
-    setClosing(true)
-    setProblem(null)
-    try {
-      await closeWebsiteOnboarding(hotelId)
-      toast.success("Onboarding closed. The hotel now reviews website findings weekly.")
-      onClosed()
-    } catch (e) {
-      if (apiConflict(e)?.code === "unowned_items") {
-        setProblem(
-          "Every finding needs an owner before onboarding can close. Accept, dismiss or hand each open card to the hotel.",
-        )
-        void mutate()
-      } else {
-        setProblem(errorMessage(e))
-      }
-    } finally {
-      setClosing(false)
-    }
-  }
-
-  return (
-    <Card className="border-border">
-      <CardContent className="space-y-3 p-5">
-        <h3 className="text-base font-semibold">Handoff summary</h3>
-        {error && !data ? <p className="text-sm text-destructive">{errorMessage(error)}</p> : null}
-        {!data && !error ? (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading summary...
-          </p>
-        ) : null}
-        {data && (
-          <>
-            <p className="text-sm">{data.text}</p>
-            <p className="text-xs text-muted-foreground">
-              {data.pages_checked} of {data.pages_selected} pages checked · {plural(data.differences_found, "difference", "differences")} ·{" "}
-              {data.decided} decided · {data.handed_to_hotel} handed to the hotel · {data.open} still open
-            </p>
-            {data.pages_needing_manual_check.length > 0 && (
-              <div className="space-y-1 text-sm">
-                <p className="text-muted-foreground">Pages that need a manual check:</p>
-                <ul className="space-y-0.5">
-                  {data.pages_needing_manual_check.map((page) => (
-                    <li key={page.url} className="break-all">
-                      {WEB_URL.test(page.url) ? (
-                        <a href={page.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
-                          {page.url}
-                        </a>
-                      ) : (
-                        page.url
-                      )}
-                      {page.problem ? <span className="text-muted-foreground"> · {page.problem}</span> : null}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </>
-        )}
-        {problem && (
-          <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{problem}</p>
-        )}
-        <Button size="sm" onClick={() => void close()} disabled={closing}>
-          {closing ? <Loader2 className="animate-spin" /> : <Check />}
-          Close onboarding
-        </Button>
-      </CardContent>
-    </Card>
   )
 }

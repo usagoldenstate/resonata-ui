@@ -36,17 +36,15 @@ import {
   updateKbSuggestionStatus,
 } from "@/lib/api"
 import { useHotel } from "@/lib/hotel-context"
-import { useCurrentUser } from "@/lib/current-user-context"
 import { kbSuggestionCountsKey, knowledgeBaseHref } from "@/lib/kb-suggestions"
 import {
   WebsiteSuggestionsPanel,
   useWebsiteOverview,
 } from "@/components/knowledge-suggestions/website-suggestions"
 
-// Where suggestions come from: callers' unanswered questions, the weekly
-// website check, or (platform admins, while onboarding) the first website
-// review. `?source=website` opens the website list.
-type SuggestionSource = "callers" | "website" | "first_review"
+// Where suggestions come from: callers' unanswered questions or the weekly
+// website check. `?source=website` opens the website list.
+type SuggestionSource = "callers" | "website"
 
 // "confirm" is not a status of its own: it is the open suggestions of kind
 // "confirm" — things the agent told callers the hotel does not have, while the
@@ -128,10 +126,9 @@ function KnowledgeSuggestionsPageInner() {
     () => STATUS_TABS.find((t) => t.value === searchParams.get("tab"))?.value ?? "open",
   )
   const status = statusOfTab(tab)
-  const { isPlatformAdmin } = useCurrentUser()
   const [source, setSource] = useState<SuggestionSource>(() => {
     const requested = searchParams.get("source")
-    return requested === "website" || requested === "first_review" ? requested : "callers"
+    return requested === "website" ? "website" : "callers"
   })
   const router = useRouter()
   const pathname = usePathname()
@@ -146,10 +143,6 @@ function KnowledgeSuggestionsPageInner() {
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false })
   }
   const { data: website } = useWebsiteOverview(hotelId)
-  const firstReviewVisible = isPlatformAdmin && website?.onboarding_status === "first_review"
-  // Fall back to the website list once onboarding closes (or for non-admins).
-  const activeSource: SuggestionSource =
-    source === "first_review" && website && !firstReviewVisible ? "website" : source
   const [sort, setSort] = useState<SuggestionSort>("most_asked")
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   // The suggestion whose status change is in flight (disables its buttons).
@@ -275,7 +268,7 @@ function KnowledgeSuggestionsPageInner() {
 
         {hotelId ? (
           <Tabs
-            value={activeSource}
+            value={source}
             onValueChange={(value) => changeSource(value as SuggestionSource)}
             className="mb-6"
           >
@@ -291,28 +284,18 @@ function KnowledgeSuggestionsPageInner() {
                   </span>
                 ) : null}
               </TabsTrigger>
-              {firstReviewVisible ? (
-                <TabsTrigger value="first_review" className="px-3">
-                  First website review
-                  <span className="ml-1 text-xs text-muted-foreground">
-                    {website.counts.first_review_open.toLocaleString()}
-                  </span>
-                </TabsTrigger>
-              ) : null}
             </TabsList>
           </Tabs>
         ) : null}
 
-        {hotelId && activeSource !== "callers" ? (
+        {hotelId && source !== "callers" ? (
           <WebsiteSuggestionsPanel
-            key={`${hotelId}:${activeSource}`}
+            key={hotelId}
             hotelId={hotelId}
-            phase={activeSource === "first_review" ? "first_review" : "weekly"}
-            onOnboardingClosed={() => changeSource("website")}
           />
         ) : null}
 
-        {hotelId && activeSource === "callers" ? (
+        {hotelId && source === "callers" ? (
           <>
             {activity && (
               <div className="mb-5 flex flex-wrap gap-x-4 gap-y-1 rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
