@@ -1,8 +1,8 @@
 "use client"
 
 // Settings (and the setup wizard's knowledge step): where a hotel's website
-// checks are set up. Platform admins edit (`can_edit`); everyone else with
-// access to the hotel sees the status and may ask for a check now.
+// checks are set up. Platform admins edit (`can_edit`) and may ask for a
+// check now; everyone else with access to the hotel sees the status.
 
 import { useEffect, useRef, useState } from "react"
 import useSWR, { useSWRConfig } from "swr"
@@ -167,6 +167,7 @@ export function WebsiteChecksCard({
   const canEdit = data.can_edit
   const urlProblem = form.property_url.trim() ? isHttpsUrl(form.property_url.trim()) : null
   const needsUrl = form.enabled && !form.property_url.trim()
+  const ruleCount = form.approved_roots.length + form.include_urls.length + form.exclude_urls.length
   const queued = Boolean(data.scan_requested_at) || data.running
 
   const reload = async () => {
@@ -248,14 +249,14 @@ export function WebsiteChecksCard({
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex items-center justify-between gap-4 rounded-xl bg-muted/50 p-4">
         <div>
           <Label htmlFor={`website-checks-enabled-${hotelId}`} className="text-sm font-medium">
-            Check the website every week
+            Weekly checks
           </Label>
           <p className="text-xs text-muted-foreground">
             {canEdit
-              ? "Off by default. Turning it on queues a first check."
+              ? data.enabled ? "Checks run once a week." : "Save with weekly checks on to queue the first scan."
               : "Resonata turns this on and chooses the pages."}
           </p>
         </div>
@@ -274,6 +275,8 @@ export function WebsiteChecksCard({
         {canEdit ? (
           <Input
             id={`website-checks-url-${hotelId}`}
+            type="url"
+            aria-describedby={`website-hint-${hotelId}`}
             value={form.property_url}
             disabled={saving}
             placeholder="https://www.example.com/"
@@ -294,106 +297,117 @@ export function WebsiteChecksCard({
           <p className="text-sm text-muted-foreground">Not set.</p>
         )}
         {canEdit && (
-          <p className={`text-[11px] ${urlProblem || needsUrl ? "text-destructive" : "text-muted-foreground"}`}>
+          <p id={`website-hint-${hotelId}`} className={`text-xs ${urlProblem || needsUrl ? "text-destructive" : "text-muted-foreground"}`}>
             {urlProblem ?? (needsUrl ? "Enter the website before turning checks on." : "The hotel's own home page. Public https:// addresses only.")}
           </p>
         )}
       </div>
 
       {canEdit ? (
-        <div className="grid gap-4 md:grid-cols-2">
-          <TagInput
-            id={`website-checks-roots-${hotelId}`}
-            label="Other approved sites or paths"
-            hint="For example a booking site or the hotel's section of a chain site. Only these are followed."
-            values={form.approved_roots}
-            onChange={(approved_roots) => setForm({ ...form, approved_roots })}
-            disabled={saving}
-            placeholder="https://book.example.com/boston/"
-            separators={/[\s,]+/}
-            validate={isHttpsUrl}
-            noun="sites"
-          />
-          <TagInput
-            id={`website-checks-include-${hotelId}`}
-            label="Pages to always check"
-            hint="Pinned pages are checked first, every time."
-            values={form.include_urls}
-            onChange={(include_urls) => setForm({ ...form, include_urls })}
-            disabled={saving}
-            placeholder="https://www.example.com/parking"
-            separators={/[\s,]+/}
-            validate={isHttpsUrl}
-            noun="pages"
-          />
-          <TagInput
-            id={`website-checks-exclude-${hotelId}`}
-            label="Pages to never check"
-            hint="For example press releases or another property's pages."
-            values={form.exclude_urls}
-            onChange={(exclude_urls) => setForm({ ...form, exclude_urls })}
-            disabled={saving}
-            placeholder="https://www.example.com/press"
-            separators={/[\s,]+/}
-            validate={isHttpsUrl}
-            noun="pages"
-          />
-        </div>
+        <details className="rounded-xl border border-border">
+          <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
+            Sites and page rules
+            <span className="ml-2 text-xs font-normal text-muted-foreground">
+              {ruleCount ? `${ruleCount} configured` : "Optional"}
+            </span>
+          </summary>
+          <div className="grid gap-4 px-4 pb-4 md:grid-cols-2 md:[&>:first-child]:col-span-2">
+            <TagInput
+              id={`website-checks-roots-${hotelId}`}
+              label="Other approved sites or paths"
+              hint="For example a booking site or the hotel's section of a chain site. Only approved paths are followed."
+              values={form.approved_roots}
+              onChange={(approved_roots) => setForm({ ...form, approved_roots })}
+              disabled={saving}
+              placeholder="https://book.example.com/boston/"
+              separators={/[\s,]+/}
+              validate={isHttpsUrl}
+              noun="sites"
+            />
+            <TagInput
+              id={`website-checks-include-${hotelId}`}
+              label="Pages to always check"
+              hint="Pinned pages are checked first, every time."
+              values={form.include_urls}
+              onChange={(include_urls) => setForm({ ...form, include_urls })}
+              disabled={saving}
+              placeholder="https://www.example.com/parking"
+              separators={/[\s,]+/}
+              validate={isHttpsUrl}
+              noun="pages"
+            />
+            <TagInput
+              id={`website-checks-exclude-${hotelId}`}
+              label="Pages to never check"
+              hint="For example press releases or another property's pages."
+              values={form.exclude_urls}
+              onChange={(exclude_urls) => setForm({ ...form, exclude_urls })}
+              disabled={saving}
+              placeholder="https://www.example.com/press"
+              separators={/[\s,]+/}
+              validate={isHttpsUrl}
+              noun="pages"
+            />
+          </div>
+        </details>
       ) : (
         <ReadOnlyLists data={data} />
       )}
 
-      {canEdit && (
+      {canEdit && dirty && (
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             size="sm"
             onClick={() => void save()}
-            disabled={!dirty || saving || Boolean(urlProblem) || needsUrl}
+            disabled={saving || Boolean(urlProblem) || needsUrl}
           >
             {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-            {saving ? "Saving..." : "Save website checks"}
+            {saving ? "Saving..." : "Save changes"}
           </Button>
-          {dirty && (
-            <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setForm(formOf(data))}>
-              Discard changes
-            </Button>
-          )}
+          <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setForm(formOf(data))}>
+            Discard changes
+          </Button>
         </div>
       )}
 
-      <div className="space-y-2 rounded-lg border border-border p-3">
-        {data.last_run ? (
-          <RunLine run={data.last_run} />
-        ) : (
-          <p className="text-sm text-muted-foreground">No check has run yet.</p>
-        )}
-        {data.last_successful_run && data.last_successful_run.id !== data.last_run?.id ? (
-          <RunLine run={data.last_successful_run} label="Last complete check" />
-        ) : null}
-        <p className="text-sm">
-          <span className="text-muted-foreground">Next check: </span>
-          {data.enabled ? (data.paused_globally ? "Paused" : formatWhen(data.next_run_at)) : "Off"}
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={!data.enabled || scanning || queued}
-            onClick={() => void scan()}
-            title={data.enabled ? undefined : "Turn website checks on first."}
-          >
-            {scanning ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ScanSearch className="mr-2 h-4 w-4" />}
-            Scan now
-          </Button>
-          {data.running ? (
-            <Badge variant="secondary">Checking now</Badge>
-          ) : data.scan_requested_at ? (
-            <Badge variant="secondary">Check queued {formatWhen(data.scan_requested_at)}</Badge>
+      {(data.enabled || data.last_run || queued) && (
+        <div className="space-y-2 border-t pt-4" aria-live="polite">
+          {data.last_run ? (
+            <RunLine run={data.last_run} />
+          ) : (
+            <p className="text-sm text-muted-foreground">No check has run yet.</p>
+          )}
+          {data.last_successful_run && data.last_successful_run.id !== data.last_run?.id ? (
+            <RunLine run={data.last_successful_run} label="Last complete check" />
           ) : null}
+          <p className="text-sm">
+            <span className="text-muted-foreground">Next check: </span>
+            {data.enabled ? (data.paused_globally ? "Paused" : formatWhen(data.next_run_at)) : "Off"}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {canEdit && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!data.enabled || scanning || queued || dirty || data.paused_globally}
+                onClick={() => void scan()}
+                title={data.enabled ? undefined : "Turn website checks on first."}
+              >
+                {scanning ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ScanSearch className="mr-2 h-4 w-4" />}
+                Scan now
+              </Button>
+            )}
+            {canEdit && dirty && data.enabled && <span className="text-xs text-muted-foreground">Save or discard changes before scanning.</span>}
+            {data.running ? (
+              <Badge variant="secondary">Checking now</Badge>
+            ) : data.scan_requested_at ? (
+              <Badge variant="secondary">Check queued {formatWhen(data.scan_requested_at)}</Badge>
+            ) : null}
+          </div>
         </div>
-      </div>
+      )}
 
       {!compact && <PagesTable pages={data.pages} canEdit={canEdit} pendingId={pagePending} onChange={setInclusion} />}
     </Shell>
@@ -413,9 +427,7 @@ function Shell({ compact, children }: { compact: boolean; children: React.ReactN
               {compact ? "Keep this knowledge current" : "Website checks"}
             </CardTitle>
             <CardDescription className="text-xs">
-              {compact
-                ? "Check the hotel website weekly. Differences with the knowledge base show up on KB Suggestions. Only a person changes an answer."
-                : "Once a week Resonata reads the hotel's guest-facing pages and shows where they disagree with the knowledge base. Only a person changes an answer."}
+              Compare the hotel website with the knowledge base. Review differences in KB Suggestions before changing any answers.
             </CardDescription>
           </div>
         </div>

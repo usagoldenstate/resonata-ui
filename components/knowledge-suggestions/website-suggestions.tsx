@@ -34,6 +34,7 @@ import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { apiConflict } from "@/lib/api"
+import { useCurrentUser } from "@/lib/current-user-context"
 import { kbSuggestionCountsKey } from "@/lib/kb-suggestions"
 import {
   SHARED_LINES_NOTICE,
@@ -271,8 +272,14 @@ export function WebsiteSuggestionsPanel({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search answers and quotes"
-            className="pl-8"
+            className="px-8"
           />
+          {query && (
+            <button type="button" aria-label="Clear search" onClick={() => setQuery("")}
+              className="absolute inset-y-0 right-0 px-2 text-muted-foreground hover:text-foreground">
+              <X className="size-4" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -395,6 +402,7 @@ function WebsiteSuggestionCard({
   const open = card.status === "open"
   const needsConfirmation = card.kind === "needs_confirmation"
   const paused = Boolean(list?.paused)
+  const { isPlatformAdmin } = useCurrentUser()
   const blocked = !open || paused || card.suspended || card.refresh_required
   const allReconciled = card.confirmed_absent.every((item) => reconciled.has(item.id))
   const canAccept = card.accept_allowed && !needsConfirmation && !blocked && allReconciled
@@ -415,8 +423,8 @@ function WebsiteSuggestionCard({
   })
 
   return (
-    <Card className="border-border">
-      <CardContent className="space-y-4 p-5">
+    <Card className="min-w-0 border-border py-0">
+      <CardContent className="space-y-4 p-4 [overflow-wrap:anywhere] sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             {needsConfirmation && (
@@ -433,22 +441,24 @@ function WebsiteSuggestionCard({
           </div>
         </div>
 
-        <dl className="grid gap-x-4 gap-y-2 rounded-lg bg-muted/40 p-3 text-sm sm:grid-cols-[11rem_1fr]">
-          <dt className="text-muted-foreground">What the agent says today</dt>
-          <dd className={`whitespace-pre-wrap break-words ${card.current_value ? "" : "italic text-muted-foreground"}`}>
-            {card.current_value ?? "Not in the knowledge base"}
-          </dd>
+        <dl className={`grid gap-2 text-sm ${card.proposed_value !== null && open ? "sm:grid-cols-2" : ""}`}>
+          <div className="min-w-0 rounded-xl bg-muted/60 p-3">
+            <dt className="mb-1 text-xs font-medium text-muted-foreground">Current answer</dt>
+            <dd className="whitespace-pre-wrap leading-relaxed">
+              {card.current_value ?? "Not in the knowledge base"}
+            </dd>
+          </div>
           {card.proposed_value !== null && (
-            <>
-              <dt className="text-muted-foreground">Proposed answer</dt>
-              <dd className="whitespace-pre-wrap break-words font-medium">{card.proposed_value}</dd>
-            </>
+            <div className="min-w-0 rounded-xl border border-primary/20 bg-primary/5 p-3">
+              <dt className="mb-1 text-xs font-medium text-primary">Proposed answer</dt>
+              <dd className="whitespace-pre-wrap leading-relaxed">{card.proposed_value}</dd>
+            </div>
           )}
           {card.applied_value !== null && !open && (
-            <>
-              <dt className="text-muted-foreground">Saved answer</dt>
-              <dd className="whitespace-pre-wrap break-words font-medium">{card.applied_value}</dd>
-            </>
+            <div className="rounded-xl border p-3">
+              <dt className="mb-1 text-xs font-medium text-muted-foreground">Saved answer</dt>
+              <dd className="whitespace-pre-wrap">{card.applied_value}</dd>
+            </div>
           )}
         </dl>
 
@@ -516,7 +526,7 @@ function WebsiteSuggestionCard({
             needsConfirmation={needsConfirmation}
             allReconciled={allReconciled}
             onScanNow={onScanNow}
-            scanAvailable={Boolean(list?.enabled)}
+            scanAvailable={Boolean(isPlatformAdmin && list?.enabled && !paused)}
           />
         )}
         {note && (
@@ -527,13 +537,17 @@ function WebsiteSuggestionCard({
 
         {editing && open && (
           <div className="space-y-2">
-            <Textarea
-              aria-label="Your answer"
-              value={editValue}
-              onChange={(e) => setEditValue(e.target.value)}
-              disabled={busy}
-              rows={3}
-            />
+            <label className="block space-y-2 text-sm font-medium">
+              Your answer
+              <Textarea
+                autoFocus
+                className="mt-2"
+                value={editValue}
+                onChange={(e) => setEditValue(e.target.value)}
+                disabled={busy}
+                rows={3}
+              />
+            </label>
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
@@ -541,7 +555,7 @@ function WebsiteSuggestionCard({
                 onClick={() => onAccept(acceptBody(editValue.trim()), true)}
               >
                 <Check />
-                Save this answer
+                Save and accept
               </Button>
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(false)}>
                 Cancel
@@ -552,8 +566,8 @@ function WebsiteSuggestionCard({
 
         {!open && <DecisionLine card={card} />}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {open ? (
+        <div className="flex flex-wrap items-center gap-2 border-t pt-3 empty:hidden">
+          {open && !editing ? (
             <>
               {card.kind === "editor" && card.editor_link?.startsWith("/") && (
                 <Button asChild size="sm">
@@ -574,10 +588,10 @@ function WebsiteSuggestionCard({
                   Accept
                 </Button>
               )}
-              {card.edit_allowed && !editing && (
+              {card.edit_allowed && (
                 <Button size="sm" variant="outline" disabled={busy || !canEdit} onClick={() => setEditing(true)}>
                   <Pencil />
-                  Edit and accept
+                  Edit answer
                 </Button>
               )}
               <Button size="sm" variant="ghost" disabled={busy} onClick={onDismiss}>
@@ -607,7 +621,7 @@ function WebsiteSuggestionCard({
 function EvidenceRow({ evidence, showValue }: { evidence: WebsiteEvidence; showValue: boolean }) {
   const linkable = WEB_URL.test(evidence.url)
   return (
-    <div className={`rounded-md border px-3 py-2 text-sm ${evidence.agrees ? "border-border" : "border-amber-300 dark:border-amber-900"}`}>
+    <div className={`border-l-2 px-3 py-1 text-sm ${evidence.agrees ? "border-border" : "border-amber-300 dark:border-amber-900"}`}>
       {!evidence.agrees && (
         <Badge variant="outline" className="mb-1 border-amber-300 text-amber-700 dark:text-amber-400">
           Conflicting source
@@ -658,7 +672,7 @@ function BlockedReasons({
   if (paused) lines.push("Website checks are paused, so accepting is turned off.")
   if (card.suspended) lines.push("The website evidence could not be read on the last check. This waits for the next check.")
   if (needsConfirmation)
-    lines.push("The website says different things. Confirm the right answer with the hotel, then use Edit and accept, or Dismiss.")
+    lines.push("The website says different things. Confirm the right answer with the hotel, then choose Edit answer or Dismiss.")
   else if (!card.accept_allowed && card.accept_blocked_reason) lines.push(card.accept_blocked_reason)
   if (!allReconciled) lines.push("Tick each item above before accepting.")
   if (lines.length === 0 && !card.refresh_required) return null
@@ -669,7 +683,10 @@ function BlockedReasons({
       ))}
       {card.refresh_required && (
         <div className="flex flex-wrap items-center gap-2">
-          <p>The last check of this page is too old to accept from. Run a new check first.</p>
+          <p>
+            The last check of this page is too old to accept from.{" "}
+            {scanAvailable ? "Run a new check first." : "It is checked again at the next weekly check."}
+          </p>
           {scanAvailable && (
             <Button size="sm" variant="outline" onClick={onScanNow}>
               <ScanSearch />
