@@ -380,7 +380,7 @@ function WebsiteSuggestionCard({
       <CardContent className="space-y-4 p-4 [overflow-wrap:anywhere] sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            {needsConfirmation && (
+            {open && needsConfirmation && (
               <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
                 Needs confirmation
               </p>
@@ -388,15 +388,17 @@ function WebsiteSuggestionCard({
             <h3 className="text-base font-semibold text-card-foreground">{fieldTitle}</h3>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {card.suspended && <Badge variant="outline">Waiting for a recheck</Badge>}
-            {card.refresh_required && <Badge variant="outline">Needs a new check</Badge>}
-            {card.kind === "editor" && <Badge variant="secondary">Edit in the editor</Badge>}
+            {open && card.suspended && <Badge variant="outline">Waiting for a recheck</Badge>}
+            {open && card.refresh_required && <Badge variant="outline">Needs a new check</Badge>}
+            {open && card.kind === "editor" && <Badge variant="secondary">Edit in the editor</Badge>}
           </div>
         </div>
 
         <dl className={`grid gap-2 text-sm ${card.proposed_value !== null && open ? "sm:grid-cols-2" : ""}`}>
           <div className="min-w-0 rounded-xl bg-muted/60 p-3">
-            <dt className="mb-1 text-xs font-medium text-muted-foreground">Current answer</dt>
+            <dt className="mb-1 text-xs font-medium text-muted-foreground">
+              {open ? "Current answer" : "Answer at review"}
+            </dt>
             <dd className="whitespace-pre-wrap leading-relaxed">
               {card.current_value ?? "Not in the knowledge base"}
             </dd>
