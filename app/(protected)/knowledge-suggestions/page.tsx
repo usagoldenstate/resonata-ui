@@ -210,7 +210,6 @@ function KnowledgeSuggestionsPageInner() {
     verify: data.verify ?? 0,
     incorrect: data.incorrect ?? 0,
   }
-  const activity = data?.activity
   const items = (data?.items ?? [])
     .filter(
       (s) => status !== "open" || s.kind === (tab === "open" ? "gap" : tab),
@@ -297,17 +296,6 @@ function KnowledgeSuggestionsPageInner() {
 
         {hotelId && source === "callers" ? (
           <>
-            {activity && (
-              <div className="mb-5 flex flex-wrap gap-x-4 gap-y-1 rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-                <span className="font-medium text-foreground">Last 24 hours</span>
-                <span>{activity.calls} calls analyzed</span>
-                <span>{activity.checked} questions checked</span>
-                <span>{activity.pending} pending</span>
-                {activity.failed > 0 && (
-                  <span className="font-medium text-warning">{activity.failed} incomplete after errors</span>
-                )}
-              </div>
-            )}
             <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
               <Tabs
                 value={tab}
