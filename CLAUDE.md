@@ -98,7 +98,7 @@ The Knowledge Base editor stores rich sections (plain field lists, catalog table
 
 - shadcn/ui (style: `new-york`, base color: `neutral`) — config in `components.json`, components in `components/ui/`. Aliases: `@/components`, `@/components/ui`, `@/lib`, `@/hooks`.
 - Tailwind v4 (`@tailwindcss/postcss`), global CSS at `app/globals.css`, CSS variables enabled.
-- `lucide-react` for icons, `sonner` for toasts, `recharts` for charts, `react-hook-form` + `zod` for forms.
+- `lucide-react` for icons, `sonner` for toasts, `recharts` for charts, `react-hook-form` for forms.
 
 ## Notes
 
