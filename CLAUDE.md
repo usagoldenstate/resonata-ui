@@ -58,7 +58,7 @@ Pages that aren't wired to the backend yet are hidden behind `NEXT_PUBLIC_SHOW_*
 - `components/sidebar.tsx` hides nav items.
 - `proxy.ts` combines Clerk route protection with direct-navigation redirects (including bookmarks) to `/knowledge-base` as the fallback.
 
-`lib/env.ts` exports the parsed flags (`featureFlags`, `pageFlagByPrefix`, `dashboardVisible`). The dashboard lives at `/` and is handled as an exact-match special case in the proxy — do not add it to the prefix list. Proxy env is frozen at build time (edge runtime), so flag changes require a redeploy.
+`lib/env.ts` exports the parsed flags (`featureFlags`, `pageFlagByPrefix`, `dashboardVisible`). The dashboard lives at `/` and is handled as an exact-match special case in the proxy — do not add it to the prefix list. The proxy runs on Node.js, but `NEXT_PUBLIC_*` values are inlined at build time, so flag changes require a redeploy.
 
 ### Sidebar and unsaved edits (`components/sidebar.tsx`, `lib/unsaved-guard.ts`)
 

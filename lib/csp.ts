@@ -4,8 +4,9 @@
 // allowlist it here or the browser will block it — violations POST to
 // /csp-report and show in the devtools console.
 //
-// Runs in the edge runtime, so env vars are frozen at build time (same
-// constraint as the feature flags — changing them requires a redeploy).
+// Runs on Node.js with the rest of the proxy. NEXT_PUBLIC_* values are inlined
+// at build time (same constraint as the feature flags — changing them requires
+// a redeploy).
 
 function toOrigin(url: string): string | null {
   try {
