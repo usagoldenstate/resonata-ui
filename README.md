@@ -4,7 +4,13 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [v0](https://v
 
 ## Built with v0
 
-This repository is linked to a [v0](https://v0.app) project. You can continue developing by visiting the link below -- start new chats to make changes, and v0 will push commits directly to this repo. Every merge to `main` will automatically deploy.
+This repository is linked to a [v0](https://v0.app) project. You can continue developing by visiting the link below. Every merge to `main` will automatically deploy, so work in v0 on a branch:
+
+1. In the v0 chat, choose a branch other than `main` (for example `v0/<change>`), so v0 pushes its commits there.
+2. Open a pull request from that branch to `main`. Vercel builds a preview, and the CI workflow runs lint, typecheck, tests and the production build.
+3. Merge when the checks pass.
+
+Before pushing by hand, run the same checks with `npm run check` and `npm run build`.
 
 [Continue working on v0 →](https://v0.app/chat/projects/prj_rwL5DXM1PZwuGIsw4X1Qip4eBAdD)
 

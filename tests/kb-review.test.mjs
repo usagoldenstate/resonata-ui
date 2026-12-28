@@ -97,7 +97,7 @@ test('a rescan keeps a resolution unless the value changes or a new conflict app
   assert.equal(r.resolved.at, '2026-12-19T11:00:00Z')
   assert.equal(weaklySourced(l), false)
   // A value that was only weakly sourced now conflicts: the warning reopens.
-  ;[r, l] = scan(rooms, { ...lang, confidence: 'review', review_reason: 'Website now lists Spanish too.' })
+  ;[, l] = scan(rooms, { ...lang, confidence: 'review', review_reason: 'Website now lists Spanish too.' })
   assert.equal(needsReview(l), true)
   // A different value needs a fresh look.
   ;[r] = scan({ ...rooms, value: '718' }, lang)

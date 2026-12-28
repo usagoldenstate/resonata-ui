@@ -11,7 +11,7 @@ import { join } from "path"
 const LINK_TOKEN = /\/(inquiry|recording)\/[^/?#"\s]+/g
 
 export async function POST(req: Request) {
-  let body = ""
+  let body: string
   try {
     body = (await req.text()).slice(0, 8_192).replace(LINK_TOKEN, "/$1/_")
   } catch {

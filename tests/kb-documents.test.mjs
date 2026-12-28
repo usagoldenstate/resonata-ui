@@ -183,7 +183,7 @@ test('a new row says nothing about yes/no columns the document leaves out', () =
   const items = buildReviewItems([file('A.pdf', [prop({ section_id: 'dining', row: { name: 'Harbor Grill', values: { hours: '5-10 PM' } } })])], secs)
   const { sections: next } = applyDecisions(secs, items, { [items[0].id]: { ...defaultDecision(items[0]), selected: true } })
   const text = renderSectionContent(next.find((s) => s.id === 'dining'))
-  assert.match(text, /- Harbor Grill\n  Hours: 5-10 PM(\n- |\n*$)/)
+  assert.match(text, /- Harbor Grill\n {2}Hours: 5-10 PM(\n- |\n*$)/)
 })
 
 test('a stated "no" fills a blank yes/no cell', () => {

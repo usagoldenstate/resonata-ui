@@ -42,7 +42,8 @@ test('natural-language routes require text and a fallback', () => {
 test('layout preserves routes and answer variables', () => {
   const original = exampleGraph()
   const result = arrangeGraph(original)
-  assert.deepEqual(result.nodes.map(({position,...n}) => n), original.nodes.map(({position,...n}) => n))
+  const withoutPosition = node => ({ ...node, position: null })
+  assert.deepEqual(result.nodes.map(withoutPosition), original.nodes.map(withoutPosition))
   assert.ok(result.nodes.every(n => Number.isFinite(n.position.x) && Number.isFinite(n.position.y)))
 })
 

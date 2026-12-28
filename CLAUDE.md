@@ -5,11 +5,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 - `npm run dev` — start Next.js dev server at http://localhost:3000
-- `npm run build` — production build (note: `next.config.mjs` sets `typescript.ignoreBuildErrors: true`, so `tsc --noEmit` is the reliable type check)
+- `npm run build` — production build (fails on a TypeScript error)
 - `npm run start` — serve the production build
 - `npm run lint` — `eslint .`
-
-- `node --test tests/*.test.mjs` — the unit tests (Node's built-in runner, importing the `.ts` files in `lib/` directly; there is no npm script). Keep logic worth testing in a pure `lib/` file so these can load it.
+- `npm run typecheck` — generates Next's route types, then `tsc --noEmit`
+- `npm test` — the unit tests, `node --test tests/*.test.mjs` (Node's built-in runner, importing the `.ts` files in `lib/` directly). Keep logic worth testing in a pure `lib/` file so these can load it.
+- `npm run check` — lint, typecheck and tests; `.github/workflows/ci.yml` runs this and the build on every push and pull request
 
 ## Architecture
 
@@ -97,5 +98,5 @@ The Knowledge Base editor stores rich sections (plain field lists, catalog table
 
 ## Notes
 
-- This repo is linked to a v0 project; edits made in v0 push commits directly to `main` and deploy via Vercel. Be aware that v0-generated commits may land alongside hand edits.
-- `next.config.mjs` has `typescript.ignoreBuildErrors: true` and `images.unoptimized: true` — typecheck explicitly (`npx tsc --noEmit`) rather than relying on `next build` to catch TS errors.
+- This repo is linked to a v0 project; v0 should work on its own branch and land through a pull request (see README). Every merge to `main` deploys via Vercel. Be aware that v0-generated commits may land alongside hand edits.
+- `next.config.mjs` has `images.unoptimized: true`.
