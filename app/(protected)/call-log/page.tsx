@@ -6,9 +6,11 @@ import { useSearchParams } from "next/navigation"
 import useSWR from "swr"
 import { CallRecordingPlayer } from "@/components/call-recording-player"
 import { describeApiError } from "@/lib/api-error"
+import { changeStatusLabel, newStayHeading, stayLines } from "@/lib/reservation-changes"
 import {
   BadgeCheck,
   CalendarCheck,
+  CalendarClock,
   CalendarX,
   Check,
   ChevronDown,
@@ -70,6 +72,10 @@ import {
   type CancellationFilter,
   type CancellationOutcome,
   type CancellationStatus,
+  type ChangeFilter,
+  type ChangeOutcome,
+  type ChangeStatus,
+  type ReservationChange,
   type SentLink,
   deleteCall,
   fetchCallDepartments,
@@ -109,6 +115,7 @@ type CancellationChoice =
   | "cancellation_cancelled"
   | "cancellation_attempted"
   | "cancellation_needs_verification"
+type ReservationChangeChoice = "change_changed" | "change_attempted" | "change_needs_verification"
 type OutcomeFilter =
   | "all"
   | CallOutcomeFilter
@@ -116,6 +123,7 @@ type OutcomeFilter =
   | "knowledge_gap"
   | TransferChoice
   | CancellationChoice
+  | ReservationChangeChoice
 
 // `for` says which guest-line agent an outcome belongs to: booking outcomes
 // never apply to an informational call and the reverse, so the dropdown only
@@ -143,16 +151,20 @@ const outcomeFilterOptions: Array<{
   { value: "cancellation_cancelled", label: "Cancelled" },
   { value: "cancellation_attempted", label: "Cancellation attempted" },
   { value: "cancellation_needs_verification", label: "Needs verification" },
+  { value: "change_changed", label: "Reservation changed" },
+  { value: "change_attempted", label: "Change attempted" },
+  { value: "change_needs_verification", label: "Check change" },
 ]
 
 const outcomeFilterValues = new Set<string>(outcomeFilterOptions.map((o) => o.value))
 
 // The dropdown draws a divider above each of these entries. What follows the
 // first cuts across the outcomes (a call sent to staff can have had a question
-// answered), then come transfer and cancellation.
+// answered), then come transfer, cancellation and reservation changes.
 const firstInformationalTag: OutcomeFilter = "questions_answered"
 const firstTransferChoice: OutcomeFilter = "transferred"
 const firstCancellationChoice: OutcomeFilter = "cancellation_cancelled"
+const firstChangeChoice: OutcomeFilter = "change_changed"
 
 const cancellationChoiceParams: Record<CancellationChoice, CancellationFilter> = {
   cancellation_cancelled: "cancelled",
@@ -164,6 +176,16 @@ function isCancellationChoice(filter: OutcomeFilter): filter is CancellationChoi
   return filter in cancellationChoiceParams
 }
 
+const changeChoiceParams: Record<ReservationChangeChoice, ChangeFilter> = {
+  change_changed: "changed",
+  change_attempted: "attempted",
+  change_needs_verification: "needs_verification",
+}
+
+function isChangeChoice(filter: OutcomeFilter): filter is ReservationChangeChoice {
+  return filter in changeChoiceParams
+}
+
 // Splits the single dropdown value back into the backend query params.
 function outcomeFilterParams(filter: OutcomeFilter): {
   outcome?: CallOutcomeFilter
@@ -171,6 +193,7 @@ function outcomeFilterParams(filter: OutcomeFilter): {
   knowledge_gap?: boolean
   transferred?: boolean
   cancellation?: CancellationFilter
+  change?: ChangeFilter
 } {
   if (filter === "all") return {}
   if (filter === "questions_answered") return { questions_answered: true }
@@ -178,6 +201,7 @@ function outcomeFilterParams(filter: OutcomeFilter): {
   if (filter === "transferred") return { transferred: true }
   if (filter === "not_transferred") return { transferred: false }
   if (isCancellationChoice(filter)) return { cancellation: cancellationChoiceParams[filter] }
+  if (isChangeChoice(filter)) return { change: changeChoiceParams[filter] }
   return { outcome: filter }
 }
 
@@ -643,6 +667,137 @@ function CancellationPanel({ cancellation }: { cancellation: CancellationState }
   )
 }
 
+// The same tags for a change to a reservation's dates or party. "Check change"
+// rides along with either of the others.
+function ReservationChangeBadges({
+  outcome,
+  status,
+  needsVerification,
+}: {
+  outcome: ChangeOutcome | null
+  status: ChangeStatus | null
+  needsVerification: boolean
+}) {
+  return (
+    <>
+      {outcome === "changed" && (
+        <span
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border border-dashed border-primary/50 text-primary whitespace-nowrap"
+          title="A reservation was changed on this call"
+        >
+          <CalendarClock className="w-3 h-3" aria-hidden="true" />
+          Reservation changed
+        </span>
+      )}
+      {outcome === "attempted" && (
+        <span
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border border-dashed border-border text-muted-foreground whitespace-nowrap"
+          title={status ? `Change attempted: ${changeStatusLabel(status)}` : "Change attempted"}
+        >
+          <CalendarClock className="w-3 h-3" aria-hidden="true" />
+          Change attempted
+        </span>
+      )}
+      {needsVerification && (
+        <span
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-destructive/10 text-destructive whitespace-nowrap"
+          title="The result of a change could not be confirmed — check the reservation in the PMS"
+        >
+          <TriangleAlert className="w-3 h-3" aria-hidden="true" />
+          Check change
+        </span>
+      )}
+    </>
+  )
+}
+
+type ReservationChangeState = {
+  outcome: ChangeOutcome | null
+  status: ChangeStatus | null
+  needsVerification: boolean
+  extractionFailed: boolean
+  changes: ReservationChange[]
+}
+
+// Each change asked for on the call, the stay before and after side by side.
+// Renders nothing for calls without change activity unless their history
+// couldn't be read.
+function ReservationChangePanel({ change }: { change: ReservationChangeState }) {
+  const { outcome, status, needsVerification, extractionFailed, changes } = change
+  if (!outcome && !needsVerification && !extractionFailed) return null
+  return (
+    <div className="mb-6 max-w-2xl">
+      <h4 className="mb-3 text-sm font-semibold text-foreground">Reservation change</h4>
+      {needsVerification && (
+        <p className="mb-3 flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          The result of a change on this call could not be confirmed. Check the reservation in the
+          PMS and contact the guest if needed.
+        </p>
+      )}
+      {extractionFailed && !outcome && (
+        <p className="text-sm text-muted-foreground">
+          This call&apos;s reservation-change details couldn&apos;t be read, so it isn&apos;t known
+          whether a change was attempted.
+        </p>
+      )}
+      {outcome && changes.length === 0 && (
+        <p className="text-sm text-card-foreground">
+          {status ? changeStatusLabel(status, needsVerification) : "Change attempted"}
+        </p>
+      )}
+      {changes.length > 0 && (
+        <ul className="space-y-4">
+          {changes.map((entry, idx) => (
+            <li key={idx} className="text-sm">
+              <p className="font-medium text-card-foreground">
+                {entry.confirmation_number
+                  ? `Confirmation ${entry.confirmation_number}`
+                  : entry.pms_reservation_id
+                    ? `Reservation ${entry.pms_reservation_id}`
+                    : "Reservation"}
+              </p>
+              <p
+                className={
+                  entry.needs_verification || entry.status === "outcome_unknown"
+                    ? "text-destructive"
+                    : entry.status === "changed"
+                      ? "text-primary"
+                      : "text-muted-foreground"
+                }
+              >
+                {changeStatusLabel(entry.status, entry.needs_verification)}
+              </p>
+              {(entry.old || entry.new) && (
+                <dl className="mt-2 grid gap-3 sm:grid-cols-2">
+                  {(
+                    [
+                      ["Before", entry.old],
+                      [newStayHeading(entry), entry.new],
+                    ] as const
+                  ).map(
+                    ([heading, stay]) =>
+                      stay && (
+                        <div key={heading} className="rounded-md border border-border bg-card px-3 py-2">
+                          <dt className="text-xs text-muted-foreground">{heading}</dt>
+                          {stayLines(stay, entry.currency).map((line) => (
+                            <dd key={line} className="text-card-foreground">
+                              {line}
+                            </dd>
+                          ))}
+                        </div>
+                      ),
+                  )}
+                </dl>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 // Characters of a call id shown in the table; the full id is copied.
 const CALL_ID_PREVIEW = 8
 
@@ -980,6 +1135,7 @@ type TranscriptState = {
   hasRecording: boolean
   sentLinks: SentLink[]
   cancellation: CancellationState
+  change: ReservationChangeState
 }
 
 // useSearchParams requires a Suspense boundary during prerender, so the page
@@ -1255,6 +1411,13 @@ function CallLogPageInner() {
           extractionFailed: transcriptDetail?.cancellation_extraction_failed ?? false,
           attempts: transcriptDetail?.cancellation_attempts ?? [],
         },
+        change: {
+          outcome: transcriptDetail?.change_outcome ?? null,
+          status: transcriptDetail?.change_status ?? null,
+          needsVerification: transcriptDetail?.change_needs_verification ?? false,
+          extractionFailed: transcriptDetail?.change_extraction_failed ?? false,
+          changes: transcriptDetail?.reservation_changes ?? [],
+        },
       }
     : null
 
@@ -1335,6 +1498,11 @@ function CallLogPageInner() {
   // keeps its entries so the dropdown can still show and clear it.
   const cancellationCalls = stats ? stats.cancelled + stats.cancellation_attempted : 0
   const showCancellationFilter = cancellationCalls > 0 || isCancellationChoice(outcomeFilter)
+  // Likewise for reservation changes; an older backend counts none.
+  const changeCalls = stats
+    ? (stats.changed ?? 0) + (stats.change_attempted ?? 0) + (stats.change_needs_verification ?? 0)
+    : 0
+  const showChangeFilter = changeCalls > 0 || isChangeChoice(outcomeFilter)
 
   return (
     <div className="flex min-h-screen bg-background">
@@ -1506,6 +1674,7 @@ function CallLogPageInner() {
                 <SelectContent>
                   {outcomeFilterOptions
                     .filter((option) => showCancellationFilter || !isCancellationChoice(option.value))
+                    .filter((option) => showChangeFilter || !isChangeChoice(option.value))
                     .filter(
                       (option) =>
                         option.value === outcomeFilter ||
@@ -1516,7 +1685,8 @@ function CallLogPageInner() {
                       <Fragment key={option.value}>
                         {(option.value === firstInformationalTag ||
                           option.value === firstTransferChoice ||
-                          option.value === firstCancellationChoice) && <SelectSeparator />}
+                          option.value === firstCancellationChoice ||
+                          option.value === firstChangeChoice) && <SelectSeparator />}
                         <SelectItem value={option.value}>{option.label}</SelectItem>
                       </Fragment>
                     ))}
@@ -1765,6 +1935,11 @@ function CallLogPageInner() {
                                 status={call.cancellation_status}
                                 needsVerification={call.cancellation_needs_verification}
                               />
+                              <ReservationChangeBadges
+                                outcome={call.change_outcome ?? null}
+                                status={call.change_status ?? null}
+                                needsVerification={call.change_needs_verification ?? false}
+                              />
                             </div>
                           )}
                         </td>
@@ -1834,6 +2009,7 @@ function CallLogPageInner() {
                               {transcript && !transcript.loading && !transcript.error && (
                                 <>
                                   <CancellationPanel cancellation={transcript.cancellation} />
+                                  <ReservationChangePanel change={transcript.change} />
                                   <SentLinksPanel links={transcript.sentLinks} />
                                 </>
                               )}

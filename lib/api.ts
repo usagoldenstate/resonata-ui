@@ -451,6 +451,11 @@ export type CallListItem = {
   cancellation_outcome: CancellationOutcome | null
   cancellation_status: CancellationStatus | null
   cancellation_needs_verification: boolean
+  // The same three for changes to a reservation's dates or party. Optional
+  // here and below: a backend without them has nothing to report.
+  change_outcome?: ChangeOutcome | null
+  change_status?: ChangeStatus | null
+  change_needs_verification?: boolean
   // Set only when a `q` search matched the transcript: the excerpt around
   // the first spoken match. null for id/summary-only matches (speaker is
   // null when the match precedes any speaker label).
@@ -519,6 +524,45 @@ export type CancellationAttempt = {
   cancellation_number: string | null
   check_in: string | null
   check_out: string | null
+}
+
+// A call's reservation-change activity, the counterpart of the cancellation
+// types above (schemas/call_records.py).
+export type ChangeOutcome = "changed" | "attempted"
+export type ChangeStatus =
+  | "started"
+  | "not_found"
+  | "failed"
+  | "looked_up"
+  | "unavailable"
+  | "needs_staff"
+  | "quoted"
+  | "outcome_unknown"
+  | "changed"
+export type ChangeFilter = "changed" | "attempted" | "needs_verification" | "any"
+
+export type ReservationChangeStay = {
+  check_in: string | null
+  check_out: string | null
+  adults: number | null
+  children: number | null
+  // Decimal strings. The total with taxes is null when the PMS can't state it.
+  total_before_tax: string | null
+  total_with_taxes: string | null
+}
+
+// One change the caller asked for, oldest first. `new` is what the PMS stored
+// only when the status is "changed" and nothing needs checking; otherwise it is
+// what was asked for or quoted.
+export type ReservationChange = {
+  confirmation_number: string | null
+  pms_reservation_id: string | null
+  status: ChangeStatus
+  reason: string | null
+  needs_verification: boolean
+  currency: string | null
+  old: ReservationChangeStay | null
+  new: ReservationChangeStay | null
 }
 
 // The structured intake a sales-line call produced — one per call, written
@@ -668,6 +712,9 @@ export type CallStats = {
   cancelled: number
   cancellation_attempted: number
   cancellation_needs_verification: number
+  changed?: number
+  change_attempted?: number
+  change_needs_verification?: number
   // Mean over calls with a recorded duration; null when there are none.
   avg_duration_seconds: number | null
 }
@@ -719,6 +766,13 @@ export type CallDetail = {
   cancellation_needs_verification: boolean
   cancellation_extraction_failed: boolean
   cancellation_attempts: CancellationAttempt[]
+  // Likewise for reservation changes. The list is empty after an erasure, while
+  // the outcome stays.
+  change_outcome?: ChangeOutcome | null
+  change_status?: ChangeStatus | null
+  change_needs_verification?: boolean
+  change_extraction_failed?: boolean
+  reservation_changes?: ReservationChange[]
   created_at: string
   updated_at: string
 }
@@ -1947,6 +2001,7 @@ export function fetchCalls(
     transfer_department?: string
     // Likewise narrows within the outcome / transfer filters.
     cancellation?: CancellationFilter
+    change?: ChangeFilter
   },
   opts: Pick<Options, "signal"> = {},
 ) {
