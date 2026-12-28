@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { RatePicker } from "@/components/rate-mapping"
+import { describeApiError } from "@/lib/api-error"
 import { cancellationSentence } from "@/lib/cloudbeds-policy"
 import {
   AlertDialog,
@@ -23,29 +24,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import {
-  ApiError,
   fetchCloudbedsCancellationSetup,
   removeCloudbedsCancellation,
   saveCloudbedsCancellationSetup,
   type CloudbedsCancellationSetup,
 } from "@/lib/api"
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError && error.body && typeof error.body === "object") {
-    const detail = (error.body as { detail?: unknown }).detail
-    if (Array.isArray(detail)) {
-      return detail
-        .map((item) =>
-          item && typeof item === "object" && "msg" in item
-            ? String((item as { msg: unknown }).msg)
-            : String(item),
-        )
-        .join("; ")
-    }
-    if (typeof detail === "string") return detail
-  }
-  return error instanceof Error ? error.message : String(error)
-}
 
 // `s-3` and `s-3-1` are the same hotel-owned source; the server stores `s-3`.
 function sourceKey(id: string): string {
@@ -88,7 +71,7 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
     try {
       applySetup(await fetchCloudbedsCancellationSetup(hotelId))
     } catch (cause) {
-      setError(errorText(cause))
+      setError(describeApiError(cause))
     } finally {
       setLoading(false)
     }
@@ -153,7 +136,7 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
       )
       toast.success("Cancellation and deposit policy saved.")
     } catch (cause) {
-      const message = errorText(cause)
+      const message = describeApiError(cause)
       setError(message)
       toast.error(message)
     } finally {
@@ -168,7 +151,7 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
       await load()
       toast.success("Cancellation and deposit policy removed.")
     } catch (cause) {
-      const message = errorText(cause)
+      const message = describeApiError(cause)
       setError(message)
       toast.error(message)
     } finally {

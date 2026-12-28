@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { RatePicker } from "@/components/rate-mapping"
+import { describeApiError } from "@/lib/api-error"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -19,7 +20,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import {
-  ApiError,
   disableCloudbedsReservationChanges,
   fetchCloudbedsReservationChangeSetup,
   saveCloudbedsReservationChangeSetup,
@@ -43,23 +43,6 @@ const CHANGE_KINDS: { kind: ReservationChangeKind; label: string; detail: string
       "Add or remove adults or children, up to what the room type holds, when the price is the same for the new number of guests.",
   },
 ]
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError && error.body && typeof error.body === "object") {
-    const detail = (error.body as { detail?: unknown }).detail
-    if (Array.isArray(detail)) {
-      return detail
-        .map((item) =>
-          item && typeof item === "object" && "msg" in item
-            ? String((item as { msg: unknown }).msg)
-            : String(item),
-        )
-        .join("; ")
-    }
-    if (typeof detail === "string") return detail
-  }
-  return error instanceof Error ? error.message : String(error)
-}
 
 // `s-3` and `s-3-1` are the same hotel-owned source; the server stores `s-3`.
 function sourceKey(id: string): string {
@@ -95,7 +78,7 @@ export function CloudbedsReservationChangeCard({ hotelId }: { hotelId: string })
     try {
       applySetup(await fetchCloudbedsReservationChangeSetup(hotelId))
     } catch (cause) {
-      setError(errorText(cause))
+      setError(describeApiError(cause))
     } finally {
       setLoading(false)
     }
@@ -149,7 +132,7 @@ export function CloudbedsReservationChangeCard({ hotelId }: { hotelId: string })
       applySetup(next)
       toast.success("Cloudbeds reservation-change setup validated and saved.")
     } catch (cause) {
-      const message = errorText(cause)
+      const message = describeApiError(cause)
       setError(message)
       toast.error(message)
     } finally {
@@ -164,7 +147,7 @@ export function CloudbedsReservationChangeCard({ hotelId }: { hotelId: string })
       await load()
       toast.success("Self-service reservation changes disabled.")
     } catch (cause) {
-      toast.error(errorText(cause))
+      toast.error(describeApiError(cause))
     } finally {
       setSaving(false)
       setConfirmDisable(false)

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
+import { describeApiError, isAbortError } from "@/lib/api-error"
 import {
   confirmDiscardUnsaved,
   registerUnsavedGuard,
@@ -64,7 +65,6 @@ import { useHotel } from "@/lib/hotel-context"
 import { useCurrentUser } from "@/lib/current-user-context"
 import { lineSetOf, type HotelLines } from "@/lib/product-lines"
 import {
-  ApiError,
   type HotelDetail,
   type HotelOperatorUpdate,
   type HotelPlatformUpdate,
@@ -85,21 +85,6 @@ function PlatformOnlyHint() {
       Platform admin
     </span>
   )
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    // Surface the backend's `detail` string when present (e.g. invalid
-    // inbound number, number already claimed) instead of the generic status.
-    const detail =
-      error.body && typeof error.body === "object" && "detail" in error.body
-        ? (error.body as { detail?: unknown }).detail
-        : undefined
-    if (typeof detail === "string" && detail.trim()) return detail
-    return `${error.status} ${error.message}`
-  }
-  if (error instanceof Error) return error.message
-  return String(error)
 }
 
 // One name per line, trimmed, blanks dropped, de-duplicated case-insensitively.
@@ -247,7 +232,7 @@ export default function SettingsPage() {
     fetchOrganizations({ signal: controller.signal })
       .then(setOrganizations)
       .catch((e) => {
-        if (e instanceof DOMException && e.name === "AbortError") return
+        if (isAbortError(e)) return
         setOrganizations([])
         toast.error("Could not load organizations.")
       })
@@ -268,8 +253,8 @@ export default function SettingsPage() {
         setLoading(false)
       })
       .catch((e) => {
-        if (e instanceof DOMException && e.name === "AbortError") return
-        setLoadError(describeError(e))
+        if (isAbortError(e)) return
+        setLoadError(describeApiError(e))
         setLoading(false)
       })
     return () => controller.abort()
@@ -482,7 +467,7 @@ export default function SettingsPage() {
         toast.info("No changes to save.")
       }
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setSaving(false)
     }

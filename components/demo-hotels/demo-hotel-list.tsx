@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation"
 import { ExternalLink, Loader2, Power, PowerOff } from "lucide-react"
 import { toast } from "sonner"
 
+import { describeApiError, isAbortError } from "@/lib/api-error"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -38,22 +39,12 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import {
-  ApiError,
   fetchAdminHotels,
   filterMockHotels,
   updateHotelPlatformSettings,
   type AdminHotelListItem,
 } from "@/lib/api"
 import { useHotel } from "@/lib/hotel-context"
-
-function describeError(e: unknown): string {
-  if (e instanceof ApiError) return `${e.status} ${e.message}`
-  return e instanceof Error ? e.message : String(e)
-}
-
-function isAbortError(e: unknown): boolean {
-  return e instanceof DOMException && e.name === "AbortError"
-}
 
 export function DemoHotelList({ refreshKey }: { refreshKey: number }) {
   const [hotels, setHotels] = React.useState<AdminHotelListItem[]>([])
@@ -74,7 +65,7 @@ export function DemoHotelList({ refreshKey }: { refreshKey: number }) {
       setHotels(filterMockHotels(all))
     } catch (e) {
       if (isAbortError(e)) return
-      setError(describeError(e))
+      setError(describeApiError(e))
     } finally {
       setLoading(false)
     }
@@ -113,7 +104,7 @@ export function DemoHotelList({ refreshKey }: { refreshKey: number }) {
           : `${target.display_name} deactivated.`,
       )
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setToggling(null)
       setPendingToggle(null)

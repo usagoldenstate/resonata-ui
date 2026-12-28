@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { AlertTriangle, CalendarDays, Loader2 } from "lucide-react"
+import { describeApiError } from "@/lib/api-error"
 import {
   Bar,
   BarChart,
@@ -33,7 +34,6 @@ import {
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
 import { useScopedSWR } from "@/hooks/use-scoped-swr"
 import {
-  ApiError,
   type CallMetricsDailyRow,
   type CallMetricsHourlyResponse,
   type CallMetricsMonthlyRow,
@@ -140,7 +140,7 @@ export default function CallMetricsReportingPage() {
   const summary: LoadState<CallMetricsSummary> = {
     loading: summaryLoading,
     data: summaryData ?? null,
-    error: summaryErrorRaw ? describeError(summaryErrorRaw) : null,
+    error: summaryErrorRaw ? describeApiError(summaryErrorRaw) : null,
   }
 
   const hourlyKey =
@@ -154,7 +154,7 @@ export default function CallMetricsReportingPage() {
   const hourly: LoadState<CallMetricsHourlyResponse> = {
     loading: hourlyLoading,
     data: hourlyData ?? null,
-    error: hourlyErrorRaw ? describeError(hourlyErrorRaw) : null,
+    error: hourlyErrorRaw ? describeApiError(hourlyErrorRaw) : null,
   }
 
   const dailyKey =
@@ -178,7 +178,7 @@ export default function CallMetricsReportingPage() {
   const daily: LoadState<CallMetricsDailyRow[]> = {
     loading: dailyLoading,
     data: dailyData ?? null,
-    error: dailyErrorRaw ? describeError(dailyErrorRaw) : null,
+    error: dailyErrorRaw ? describeApiError(dailyErrorRaw) : null,
   }
 
   const monthlyKey =
@@ -202,7 +202,7 @@ export default function CallMetricsReportingPage() {
   const monthly: LoadState<CallMetricsMonthlyRow[]> = {
     loading: monthlyLoading,
     data: monthlyData ?? null,
-    error: monthlyErrorRaw ? describeError(monthlyErrorRaw) : null,
+    error: monthlyErrorRaw ? describeApiError(monthlyErrorRaw) : null,
   }
 
   const [refreshing, setRefreshing] = useState(false)
@@ -627,24 +627,4 @@ function formatDateTime(value: string): string {
 function peakHourlyLabel(data: Array<{ label: string; calls: number }>): string {
   const peak = data.reduce((top, row) => (row.calls > top.calls ? row : top), data[0])
   return peak.label
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = (error.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    // FastAPI validation errors carry detail as [{loc, msg, type}, ...].
-    if (Array.isArray(detail)) {
-      const messages = detail
-        .map((item) =>
-          typeof (item as { msg?: unknown } | null)?.msg === "string"
-            ? (item as { msg: string }).msg
-            : null,
-        )
-        .filter((msg): msg is string => msg !== null)
-      if (messages.length > 0) return messages.join("; ")
-    }
-    return error.message
-  }
-  return error instanceof Error ? error.message : String(error)
 }

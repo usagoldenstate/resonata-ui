@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { describeApiError, isAbortError } from "@/lib/api-error"
 import {
   ChevronDown,
   Loader2,
@@ -53,7 +54,6 @@ import {
 } from "@/components/ui/table"
 import {
   type AdminHotelListItem,
-  ApiError,
   deleteUser,
   fetchAdminHotels,
   fetchAdminUsers,
@@ -141,7 +141,7 @@ export function UserAccessPanel() {
       setState({ hotels, organizations, users, invitations, loading: false, error: null })
     } catch (e) {
       if (isAbortError(e)) return
-      setState((prev) => ({ ...prev, loading: false, error: describeError(e) }))
+      setState((prev) => ({ ...prev, loading: false, error: describeApiError(e) }))
     }
   }, [])
 
@@ -199,7 +199,7 @@ export function UserAccessPanel() {
       setInviteRole("operator")
       await load()
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setInviting(false)
     }
@@ -224,7 +224,7 @@ export function UserAccessPanel() {
       }))
       toast.success(`Revoked the invitation for ${inv.email}.`)
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setRevokingInvite(null)
     }
@@ -262,7 +262,7 @@ export function UserAccessPanel() {
       setEmail("")
       await load()
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setGranting(false)
     }
@@ -286,7 +286,7 @@ export function UserAccessPanel() {
       }))
       toast.success(`Revoked ${user.email}'s access to ${hotel.display_name}.`)
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setRevoking(null)
     }
@@ -310,7 +310,7 @@ export function UserAccessPanel() {
       }))
       toast.success(`Revoked ${user.email}'s access to ${org.display_name}.`)
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setRevoking(null)
     }
@@ -333,7 +333,7 @@ export function UserAccessPanel() {
       }))
       toast.success(`Deleted ${user.email}.`)
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setDeleting(null)
     }
@@ -354,7 +354,7 @@ export function UserAccessPanel() {
           : `${user.email} is now an operator.`,
       )
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setSavingRole(null)
     }
@@ -887,24 +887,6 @@ export function UserAccessPanel() {
       </AlertDialog>
     </div>
   )
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail =
-      typeof error.body === "object" && error.body !== null && "detail" in error.body
-        ? String((error.body as { detail: unknown }).detail)
-        : error.message
-    return `${error.status} ${detail}`
-  }
-  if (error instanceof Error) {
-    return error.message
-  }
-  return String(error)
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError"
 }
 
 function formatDateTime(value: string): string {

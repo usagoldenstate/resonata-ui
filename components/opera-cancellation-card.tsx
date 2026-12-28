@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
+import { describeApiError } from "@/lib/api-error"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,21 +26,11 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import {
-  ApiError,
   disableOperaCancellation,
   fetchOperaCancellationSetup,
   saveOperaCancellationSetup,
   type OperaCancellationSetup,
 } from "@/lib/api"
-
-export function errorText(error: unknown): string {
-  if (error instanceof ApiError && error.body && typeof error.body === "object") {
-    const detail = (error.body as { detail?: unknown }).detail
-    if (Array.isArray(detail)) return detail.map(String).join("; ")
-    if (typeof detail === "string") return detail
-  }
-  return error instanceof Error ? error.message : String(error)
-}
 
 export function OperaCancellationCard({ hotelId }: { hotelId: string }) {
   const [setup, setSetup] = useState<OperaCancellationSetup | null>(null)
@@ -64,7 +55,7 @@ export function OperaCancellationCard({ hotelId }: { hotelId: string }) {
     try {
       applySetup(await fetchOperaCancellationSetup(hotelId))
     } catch (cause) {
-      setError(errorText(cause))
+      setError(describeApiError(cause))
     } finally {
       setLoading(false)
     }
@@ -110,7 +101,7 @@ export function OperaCancellationCard({ hotelId }: { hotelId: string }) {
       applySetup(next)
       toast.success("OPERA cancellation setup validated and saved.")
     } catch (cause) {
-      const message = errorText(cause)
+      const message = describeApiError(cause)
       setError(message)
       toast.error(message)
     } finally {
@@ -125,7 +116,7 @@ export function OperaCancellationCard({ hotelId }: { hotelId: string }) {
       await load()
       toast.success("Self-service cancellation disabled.")
     } catch (cause) {
-      toast.error(errorText(cause))
+      toast.error(describeApiError(cause))
     } finally {
       setSaving(false)
       setConfirmDisable(false)

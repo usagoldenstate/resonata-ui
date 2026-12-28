@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import useSWR from "swr"
 import { CallRecordingPlayer } from "@/components/call-recording-player"
+import { describeApiError } from "@/lib/api-error"
 import {
   BadgeCheck,
   CalendarCheck,
@@ -59,7 +60,6 @@ import { Sidebar } from "@/components/sidebar"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
 import { useScopedSWR } from "@/hooks/use-scoped-swr"
 import {
-  ApiError,
   type AgentMode,
   type CallDetail,
   type CallLine,
@@ -982,15 +982,6 @@ type TranscriptState = {
   cancellation: CancellationState
 }
 
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = (error.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    return error.message
-  }
-  return error instanceof Error ? error.message : String(error)
-}
-
 // useSearchParams requires a Suspense boundary during prerender, so the page
 // component just wraps the real one.
 export default function CallLogPage() {
@@ -1210,7 +1201,7 @@ function CallLogPageInner() {
       transfer_department: department === "all" ? undefined : department,
     }),
   )
-  const error = errorRaw ? describeError(errorRaw) : null
+  const error = errorRaw ? describeApiError(errorRaw) : null
 
   // Tiles describe the whole period (hotel + date range only), so they don't
   // move when the outcome / reason / search filters change. Non-fatal: on
@@ -1254,7 +1245,7 @@ function CallLogPageInner() {
     ? {
         loading: transcriptLoading,
         turns: transcriptDetail ? parseTranscript(transcriptDetail.transcript) : null,
-        error: transcriptErrorRaw ? describeError(transcriptErrorRaw) : null,
+        error: transcriptErrorRaw ? describeApiError(transcriptErrorRaw) : null,
         hasRecording: transcriptDetail?.has_recording ?? false,
         sentLinks: transcriptDetail?.sent_links ?? [],
         cancellation: {
@@ -1288,7 +1279,7 @@ function CallLogPageInner() {
       toast.success("Call deleted")
       await refreshCalls()
     } catch (err) {
-      toast.error(describeError(err))
+      toast.error(describeApiError(err))
     } finally {
       setDeletingId(null)
     }

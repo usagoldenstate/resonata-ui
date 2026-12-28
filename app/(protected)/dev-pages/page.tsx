@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { useRouter, useSearchParams } from "next/navigation"
+import { describeApiError, isAbortError } from "@/lib/api-error"
 import {
   AlertTriangle,
   Check,
@@ -31,7 +32,6 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import {
-  ApiError,
   clearPersona,
   fetchPersona,
   fetchPersonaHistory,
@@ -244,7 +244,7 @@ function PersonaOverridePanel() {
       setState((prev) => ({
         ...prev,
         loading: false,
-        error: describeError(e),
+        error: describeApiError(e),
       }))
     }
   }, [])
@@ -295,7 +295,7 @@ function PersonaOverridePanel() {
       setSavedDraft(persona.content)
       toast.success("Persona override saved.")
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setSaving(false)
     }
@@ -312,7 +312,7 @@ function PersonaOverridePanel() {
       setSavedDraft(persona.content)
       toast.success("Persona override cleared.")
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setReverting(false)
     }
@@ -330,7 +330,7 @@ function PersonaOverridePanel() {
       setSavedDraft(persona.content)
       toast.success("Persona version restored.")
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setRestoringAt(null)
     }
@@ -473,20 +473,6 @@ function StateNotice({ tone, message }: { tone: "muted" | "error"; message: stri
       {message}
     </div>
   )
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    return `${error.status} ${error.message}`
-  }
-  if (error instanceof Error) {
-    return error.message
-  }
-  return String(error)
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError"
 }
 
 function formatDateTime(value: string): string {

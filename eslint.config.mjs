@@ -68,6 +68,7 @@ export default [
         URL: "readonly",
         URLSearchParams: "readonly",
         Blob: "readonly",
+        DOMException: "readonly",
         structuredClone: "readonly",
       },
     },

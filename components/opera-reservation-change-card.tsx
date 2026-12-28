@@ -6,6 +6,7 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { describeApiError } from "@/lib/api-error"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -16,7 +17,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { CatalogTable, errorText } from "@/components/opera-cancellation-card"
+import { CatalogTable } from "@/components/opera-cancellation-card"
 import {
   disableOperaReservationChanges,
   fetchOperaReservationChangeSetup,
@@ -64,7 +65,7 @@ export function OperaReservationChangeCard({ hotelId }: { hotelId: string }) {
     try {
       applySetup(await fetchOperaReservationChangeSetup(hotelId))
     } catch (cause) {
-      setError(errorText(cause))
+      setError(describeApiError(cause))
     } finally {
       setLoading(false)
     }
@@ -107,7 +108,7 @@ export function OperaReservationChangeCard({ hotelId }: { hotelId: string }) {
       applySetup(next)
       toast.success("OPERA reservation-change setup validated and saved.")
     } catch (cause) {
-      const message = errorText(cause)
+      const message = describeApiError(cause)
       setError(message)
       toast.error(message)
     } finally {
@@ -122,7 +123,7 @@ export function OperaReservationChangeCard({ hotelId }: { hotelId: string }) {
       await load()
       toast.success("Self-service reservation changes disabled.")
     } catch (cause) {
-      toast.error(errorText(cause))
+      toast.error(describeApiError(cause))
     } finally {
       setSaving(false)
       setConfirmDisable(false)

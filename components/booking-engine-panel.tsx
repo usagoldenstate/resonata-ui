@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { describeApiError, isAbortError } from "@/lib/api-error"
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -33,7 +34,6 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import {
-  ApiError,
   type BookingEnginePmsCatalog,
   type BookingEngineState,
   type P3CheckoutUrlStyle,
@@ -124,13 +124,13 @@ export function BookingEnginePanel() {
             setCatalog(await fetchBookingEnginePmsCatalog(hotelId, { signal }))
           } catch (e) {
             if (isAbortError(e)) return
-            toast.error(`PMS catalog unavailable: ${describeError(e)}`)
+            toast.error(`PMS catalog unavailable: ${describeApiError(e)}`)
           }
         }
         setLoading(false)
       } catch (e) {
         if (isAbortError(e)) return
-        setLoadError(describeError(e))
+        setLoadError(describeApiError(e))
         setLoading(false)
       }
     },
@@ -450,7 +450,7 @@ function SynxisEditor({
       onState(next)
       toast.success("Booking engine configuration saved.")
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setSaving(false)
     }
@@ -676,7 +676,7 @@ function SynxisPreviewSection({
       })
       setUrl(result.url)
     } catch (e) {
-      setError(describeError(e))
+      setError(describeApiError(e))
     } finally {
       setBuilding(false)
     }
@@ -974,7 +974,7 @@ function P3Editor({
       onState(next)
       toast.success("Booking engine configuration saved.")
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setSaving(false)
     }
@@ -1490,7 +1490,7 @@ function P3PreviewSection({
       })
       setUrl(result.url)
     } catch (e) {
-      setError(describeError(e))
+      setError(describeApiError(e))
     } finally {
       setBuilding(false)
     }
@@ -1639,18 +1639,4 @@ function Notice({ tone, message }: { tone: "muted" | "error"; message: string })
       {message}
     </div>
   )
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = (error.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    return `${error.status} ${error.message}`
-  }
-  if (error instanceof Error) return error.message
-  return String(error)
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError"
 }

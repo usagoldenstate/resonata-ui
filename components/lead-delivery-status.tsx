@@ -5,8 +5,8 @@ import { AlertTriangle, CheckCircle2, ChevronDown, Clock3, Loader2, RefreshCw, S
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
+import { describeApiError } from "@/lib/api-error"
 import {
-  ApiError,
   fetchLeadDeliveryDiagnostics,
   retryLeadDelivery,
   type LeadDeliveryDiagnostics,
@@ -43,14 +43,6 @@ export function LeadDeliveryBadge({ state }: { state: LeadDeliveryState }) {
     <BadgeIcon status={state.status} />
     <span className="truncate">{label}</span>
   </span>
-}
-
-function errorText(cause: unknown): string {
-  if (cause instanceof ApiError && cause.body && typeof cause.body === "object") {
-    const detail = (cause.body as { detail?: unknown }).detail
-    if (typeof detail === "string") return detail
-  }
-  return "Something went wrong. Try again."
 }
 
 function Diagnostics({ data, format }: { data: LeadDeliveryDiagnostics; format: (value: string | null) => string }) {
@@ -98,7 +90,7 @@ export function LeadDeliveryPanel({ hotelId, state, isPlatformAdmin, format, onC
       setDiagnostics(await fetchLeadDeliveryDiagnostics(hotelId, deliveryId))
       setOpen(true)
     } catch (cause) {
-      toast.error(errorText(cause))
+      toast.error(describeApiError(cause, "Something went wrong. Try again."))
     } finally {
       setBusy(false)
     }
@@ -112,7 +104,7 @@ export function LeadDeliveryPanel({ hotelId, state, isPlatformAdmin, format, onC
       toast.success("Queued. It goes out on the next delivery run if every check passes.")
       onChanged()
     } catch (cause) {
-      toast.error(errorText(cause))
+      toast.error(describeApiError(cause, "Something went wrong. Try again."))
     } finally {
       setBusy(false)
     }

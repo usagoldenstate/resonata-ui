@@ -1,11 +1,12 @@
 "use client"
 
+import { describeApiError } from "@/lib/api-error"
 import { confirmDiscardUnsaved, registerUnsavedGuard } from "@/lib/unsaved-guard"
 import { useState, useEffect } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import { Search, Star, RefreshCw, ChevronRight, Info, Lock } from "lucide-react"
-import { api, ApiError, withQuery } from "@/lib/api"
+import { api, withQuery } from "@/lib/api"
 import {
   agentCanOffer,
   bulkEdit,
@@ -60,13 +61,7 @@ const fetchCatalog = (url: string) => api<Catalog>(url)
 const options = { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false }
 const selectStyle = "rounded-md border bg-background px-3 py-2 text-sm"
 const muted = "text-xs text-muted-foreground"
-function message(e: unknown) {
-  if (e instanceof ApiError) {
-    const detail = (e.body as { detail?: unknown })?.detail
-    if (typeof detail === "string") return detail
-  }
-  return "Could not load or save rates. Please try again."
-}
+const FAILED = "Could not load or save rates. Please try again."
 const FILTERS: [RateFilter, string][] = [
   ["all", "All"],
   ["offered", "Offered"],
@@ -158,7 +153,7 @@ export function RateMapping({ hotelId, provider }: { hotelId: string; provider?:
   if (error)
     return (
       <div className="p-8">
-        {message(error)} <Button onClick={() => mutate()}>Retry</Button>
+        {describeApiError(error, FAILED)} <Button onClick={() => mutate()}>Retry</Button>
       </div>
     )
   if (!data) return <p className="p-8 text-sm">Reading live plans from the PMS…</p>
@@ -277,7 +272,7 @@ function Editor({
       setRetire(false)
       setNotice("")
     } catch (e) {
-      setError(message(e))
+      setError(describeApiError(e, FAILED))
     } finally {
       setBusy(false)
     }
@@ -868,7 +863,7 @@ function Preview({ url }: { url: string }) {
               ),
             )
           } catch (e) {
-            setError(message(e))
+            setError(describeApiError(e, FAILED))
           } finally {
             setLoading(false)
           }

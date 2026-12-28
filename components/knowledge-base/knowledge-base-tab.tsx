@@ -53,8 +53,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { describeApiError, isAbortError } from "@/lib/api-error"
 import { cn } from "@/lib/utils"
-import { ApiError } from "@/lib/api"
 import { collectAttention, collectHits, makeSnippet, type AttentionFilter, type SearchHit } from "@/lib/knowledge-search"
 import type { ResearchSection } from "@/lib/research"
 import { isMissing, manualField, manualRow, resolve, type Attribution } from "@/lib/kb-sources"
@@ -439,14 +439,14 @@ function AutoFillCard({
       clearTimers()
       // Operator-initiated cancel: silently reset, don't toast or surface
       // an error card. They know what they did.
-      if (e instanceof DOMException && e.name === "AbortError") {
+      if (isAbortError(e)) {
         setScanning(false)
         setStep(0)
         return
       }
       setScanning(false)
       setStep(0)
-      const msg = formatScrapeError(e)
+      const msg = describeApiError(e)
       setError(msg)
       toast.error(`Research failed: ${msg}`)
     } finally {
@@ -684,39 +684,6 @@ function shortenQuery(q: string): string {
   } catch {
     return trimmed
   }
-}
-
-function formatScrapeError(e: unknown): string {
-  if (e instanceof ApiError) {
-    const body = e.body as { detail?: unknown } | undefined
-    const detail = body?.detail
-    if (typeof detail === "string") return detail
-    // FastAPI 422 returns `detail` as an array of {type, loc, msg, ...}
-    // Pydantic error objects. Surface the human-readable msg + loc so the
-    // operator can see what failed without React crashing on raw objects.
-    if (Array.isArray(detail)) {
-      const msgs = detail
-        .map((d) => {
-          if (!d || typeof d !== "object") return null
-          const obj = d as { msg?: unknown; loc?: unknown }
-          const msg = typeof obj.msg === "string" ? obj.msg : null
-          const loc = Array.isArray(obj.loc) ? obj.loc.join(".") : null
-          if (msg && loc) return `${loc}: ${msg}`
-          return msg
-        })
-        .filter((s): s is string => Boolean(s))
-      if (msgs.length > 0) return msgs.join("; ")
-    }
-    if (detail !== undefined) {
-      try {
-        return JSON.stringify(detail)
-      } catch {
-        // fall through
-      }
-    }
-    return `${e.status} ${e.message}`
-  }
-  return e instanceof Error ? e.message : String(e)
 }
 
 

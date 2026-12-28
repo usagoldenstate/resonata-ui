@@ -8,6 +8,7 @@ import { RefreshButton } from "@/components/refresh-button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Sidebar } from "@/components/sidebar"
+import { describeApiError } from "@/lib/api-error"
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -23,7 +24,6 @@ import {
 } from "lucide-react"
 
 import {
-  ApiError,
   type CallMetricsSummary,
   type NotBookedBreakdownResponse,
   type RevenueSummary,
@@ -131,7 +131,7 @@ async function loadDashboard(
   const firstRejection = [calls, revenue, notBooked].find(
     (r): r is PromiseRejectedResult => r.status === "rejected",
   )
-  const error = allFailed && firstRejection ? describeError(firstRejection.reason) : null
+  const error = allFailed && firstRejection ? describeApiError(firstRejection.reason) : null
 
   return { data, error }
 }
@@ -687,13 +687,4 @@ function formatMinutes(seconds: number | undefined): string {
 
 function formatHoursHint(seconds: number): string {
   return `≈ ${(seconds / 3600).toFixed(1)} hrs`
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = (error.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    return error.message
-  }
-  return error instanceof Error ? error.message : String(error)
 }

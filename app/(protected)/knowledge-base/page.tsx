@@ -6,6 +6,7 @@ import { Save, Check, AlertCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Sidebar } from "@/components/sidebar"
+import { describeApiError } from "@/lib/api-error"
 import { api, ApiError } from "@/lib/api"
 import { useHotel } from "@/lib/hotel-context"
 import { useCurrentUser } from "@/lib/current-user-context"
@@ -101,13 +102,7 @@ function KnowledgeBasePageInner() {
         setLoadState("ready")
       } catch (e) {
         if (cancelled) return
-        setLoadError(
-          e instanceof ApiError
-            ? `${e.status} ${e.message}`
-            : e instanceof Error
-              ? e.message
-              : String(e),
-        )
+        setLoadError(describeApiError(e))
         setLoadState("error")
       }
     })()
@@ -221,11 +216,7 @@ function KnowledgeBasePageInner() {
       setSaveError(
         e instanceof ApiError && e.status === 413
           ? "The server rejected the size of this knowledge base. Your edits are still here. Shorten long entries and save again."
-          : e instanceof ApiError
-          ? `${e.status} ${e.message}`
-          : e instanceof Error
-            ? e.message
-            : String(e),
+          : describeApiError(e),
       )
       setSaveState("error")
     }

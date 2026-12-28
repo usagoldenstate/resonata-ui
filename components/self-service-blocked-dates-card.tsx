@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { describeApiError } from "@/lib/api-error"
 import {
-  ApiError,
   updateHotelOperatorSettings,
   type HotelDetail,
   type SelfServiceBlockedDates,
@@ -32,11 +32,6 @@ function rowProblem(row: Row): string | null {
   // ISO dates compare correctly as text.
   if (row.through < row.from) return "“Check-in through” is before “Check-in from”."
   return null
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError || error instanceof Error) return error.message
-  return "The blocked dates could not be saved."
 }
 
 /**
@@ -82,7 +77,7 @@ export function SelfServiceBlockedDatesCard({
       onSaved(detail)
       toast.success("Blocked dates saved. They apply to the next call.")
     } catch (cause) {
-      toast.error(errorText(cause))
+      toast.error(describeApiError(cause, "The blocked dates could not be saved."))
     } finally {
       setSaving(false)
     }

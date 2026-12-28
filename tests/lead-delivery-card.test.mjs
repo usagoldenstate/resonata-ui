@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import React from 'react'
 import { act, create } from 'react-test-renderer'
 import ts from 'typescript'
+import * as apiErrors from '../lib/api-error.ts'
 import { leadReasonText } from '../lib/lead-delivery-labels.ts'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -27,7 +28,8 @@ function loadCard(api) {
   const mod = new Module(filename)
   const primitive = name => ({ children, ...props }) => React.createElement(name, props, children)
   mod.require = id => {
-    if (id === '@/lib/api') return { ApiError: class extends Error {}, ...api }
+    if (id === '@/lib/api') return api
+    if (id === '@/lib/api-error') return apiErrors
     if (id === '@/lib/lead-delivery-labels') return { leadReasonText }
     if (id === 'sonner') return { toast: { success() {}, error() {} } }
     if (id === 'lucide-react') return new Proxy({}, { get: () => () => null })

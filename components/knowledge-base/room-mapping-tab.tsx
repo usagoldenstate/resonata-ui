@@ -2,12 +2,14 @@
 
 import { useState, useEffect, useCallback } from "react"
 import { Bed, Check, ChevronRight, RefreshCw } from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Textarea } from "@/components/ui/textarea"
+import { describeApiError } from "@/lib/api-error"
 import { cn } from "@/lib/utils"
-import { api, ApiError } from "@/lib/api"
+import { api } from "@/lib/api"
 
 // ─── Room Mapping Tab ───
 // Room type names & ids are READ-ONLY — sourced from the PMS (StayNTouch
@@ -56,13 +58,7 @@ export function RoomMappingTab({ hotelId }: { hotelId: string }) {
       }
       setDrafts(seeded)
     } catch (e) {
-      setLoadError(
-        e instanceof ApiError
-          ? `${e.status} ${e.message}`
-          : e instanceof Error
-            ? e.message
-            : String(e),
-      )
+      setLoadError(describeApiError(e))
     }
   }, [hotelId])
 
@@ -102,7 +98,7 @@ export function RoomMappingTab({ hotelId }: { hotelId: string }) {
         2500,
       )
     } catch (e) {
-      console.error("save failed", e)
+      toast.error(describeApiError(e))
       setSaving((prev) => ({ ...prev, [id]: "error" }))
     }
   }
@@ -115,7 +111,7 @@ export function RoomMappingTab({ hotelId }: { hotelId: string }) {
       })
       await load()
     } catch (e) {
-      console.error("refresh failed", e)
+      toast.error(describeApiError(e))
     } finally {
       setRefreshing(false)
     }

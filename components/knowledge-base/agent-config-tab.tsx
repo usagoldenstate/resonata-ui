@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import Link from "next/link"
 import { AgentVoiceCard, type AgentVoiceOption } from "@/components/agent-voice-card"
 import { Badge } from "@/components/ui/badge"
+import { describeApiError } from "@/lib/api-error"
 import {
   SalesDepartmentsEditor,
   departmentDrafts,
@@ -30,7 +31,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 import {
   api,
-  ApiError,
   type SalesAfterHours,
   type SalesIntakeQuestion,
   type SalesDepartment,
@@ -562,13 +562,7 @@ export function AgentConfigTab({
         applyHotelDetail(hotel)
       } catch (e) {
         if (cancelled) return
-        setLoadError(
-          e instanceof ApiError
-            ? `${e.status} ${e.message}`
-            : e instanceof Error
-              ? e.message
-              : String(e),
-        )
+        setLoadError(describeApiError(e))
       }
     })()
     return () => {
@@ -760,13 +754,6 @@ export function AgentConfigTab({
     // the form. That keeps the dirty indicator honest: stage-1 changes that
     // landed are no longer dirty, stage-2 changes that didn't are still in
     // the user's edits to retry.
-    const formatError = (e: unknown) =>
-      e instanceof ApiError
-        ? `${e.status} ${e.message}`
-        : e instanceof Error
-          ? e.message
-          : String(e)
-
     let hotelSaved = false
     try {
       // Only the fields of the lines this hotel has: a sales-only hotel's
@@ -831,7 +818,7 @@ export function AgentConfigTab({
       onStateChange("saved")
       setTimeout(() => onStateChange((s) => (s === "saved" ? "idle" : s)), 3000)
     } catch (e) {
-      const detail = formatError(e)
+      const detail = describeApiError(e)
       // Stage 2 failed after stage 1 succeeded → resync the form with what
       // actually landed so the dirty indicator is trustworthy. The fetch is
       // best-effort: if it itself fails, we just leave the form alone and

@@ -1,20 +1,12 @@
 "use client"
 
+import { ApiError, statusMessage } from "./api-error"
 import { checkKnowledgeWrite } from "./kb-limits"
 import { env } from "./env"
 import type { InformationalOutcome, ReasonCount } from "./informational-calls"
 import type { HotelLines } from "./product-lines"
 
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    public url: string,
-    message: string,
-    public body?: unknown,
-  ) {
-    super(message)
-  }
-}
+export { ApiError }
 
 type Options = {
   method?: "GET" | "POST" | "PUT" | "DELETE" | "PATCH"
@@ -112,7 +104,7 @@ async function send(
     } catch {
       // non-JSON error body — keep going
     }
-    throw new ApiError(res.status, url, `API ${res.status} for ${path}`, body)
+    throw new ApiError(res.status, url, statusMessage(res.status), body)
   }
   return res
 }
@@ -1939,7 +1931,7 @@ async function fetchRecordingAudio(
     } catch {
       // non-JSON error body — keep going
     }
-    throw new ApiError(res.status, url, `API ${res.status} for ${path}`, body)
+    throw new ApiError(res.status, url, statusMessage(res.status), body)
   }
   return res.blob()
 }

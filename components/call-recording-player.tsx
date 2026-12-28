@@ -19,16 +19,8 @@ import { useEffect, useState } from "react"
 import useSWR from "swr"
 import { Loader2 } from "lucide-react"
 
+import { describeApiError } from "@/lib/api-error"
 import { ApiError, fetchCallRecording } from "@/lib/api"
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = (error.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    return error.message
-  }
-  return error instanceof Error ? error.message : String(error)
-}
 
 const PROCESSING_POLL_MS = 10_000
 const TRANSIENT_RETRY_BASE_MS = 5_000
@@ -122,7 +114,7 @@ export function RecordingPlayer({
   // Checked before isLoading: each re-check has no audio yet, so SWR reports
   // it as loading, and the spinner would flash in and out between checks.
   if (isProcessing(error)) {
-    return <p className="text-sm text-muted-foreground">{describeError(error)}</p>
+    return <p className="text-sm text-muted-foreground">{describeApiError(error)}</p>
   }
   if (isRateLimited(error)) {
     return <p className="text-sm text-muted-foreground">Waiting to retry loading the recording…</p>
@@ -140,7 +132,7 @@ export function RecordingPlayer({
     const missing = error instanceof ApiError && error.status === 404
     return (
       <p className={missing ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
-        {describeError(error)}
+        {describeApiError(error)}
       </p>
     )
   }

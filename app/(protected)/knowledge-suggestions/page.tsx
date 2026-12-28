@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import useSWR, { useSWRConfig } from "swr"
 import { toast } from "sonner"
+import { describeApiError } from "@/lib/api-error"
 import {
   AlertTriangle,
   BookOpenCheck,
@@ -27,7 +28,6 @@ import { Card, CardContent } from "@/components/ui/card"
 import { OptionSelect } from "@/components/ui/option-select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
-  ApiError,
   type KbSuggestion,
   type KbSuggestionStatus,
   fetchKbSuggestionOccurrences,
@@ -164,7 +164,7 @@ function KnowledgeSuggestionsPageInner() {
       )
       toast.success(ACTION_TOASTS[next])
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setPendingId(null)
     }
@@ -277,7 +277,7 @@ function KnowledgeSuggestionsPageInner() {
               </div>
             </div>
 
-            {error ? <Notice tone="error" message={describeError(error)} /> : null}
+            {error ? <Notice tone="error" message={describeApiError(error)} /> : null}
             {isLoading && (!data || isPrevious) ? (
               <div className="mb-6 flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -530,7 +530,7 @@ function SuggestionOccurrences({ hotelId, suggestionId }: { hotelId: string; sug
   )
 
   if (error) {
-    return <p className="mt-3 text-xs text-destructive">{describeError(error)}</p>
+    return <p className="mt-3 text-xs text-destructive">{describeApiError(error)}</p>
   }
   if (!data) {
     return (
@@ -647,13 +647,4 @@ function formatDateTime(iso: string): string {
     hour: "numeric",
     minute: "2-digit",
   })
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = (error.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    return error.message
-  }
-  return error instanceof Error ? error.message : String(error)
 }

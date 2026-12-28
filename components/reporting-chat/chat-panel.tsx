@@ -6,7 +6,7 @@ import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { ApiError } from "@/lib/api"
+import { ApiError, describeApiError } from "@/lib/api-error"
 import { buildHistory } from "@/lib/chat-history"
 import {
   type ChatSseEvent,
@@ -164,19 +164,15 @@ function reducer(state: State, action: Action): State {
   }
 }
 
-function describeApiError(error: ApiError): string {
-  const detail = (
-    error.body as { detail?: { message?: string } | { msg?: string }[] | string } | undefined
-  )?.detail
-  if (typeof detail === "string") return detail
-  if (Array.isArray(detail)) {
-    const reasons = detail.flatMap((item) => (item?.msg ? [item.msg] : []))
-    return `This question couldn't be sent${reasons.length ? `: ${reasons.join("; ")}` : "."}`
+// Local wrapper: here a 429 or a 404 without a reason has its own meaning.
+function describeChatError(error: ApiError): string {
+  if (error.status === 429) {
+    return describeApiError(error, "You've reached this month's included insights questions.")
   }
-  if (detail?.message) return detail.message
-  if (error.status === 429) return "You've reached this month's included insights questions."
-  if (error.status === 404) return "Insights chat isn't enabled for this hotel yet."
-  return "Couldn't reach the insights service — please try again."
+  if (error.status === 404) {
+    return describeApiError(error, "Insights chat isn't enabled for this hotel yet.")
+  }
+  return describeApiError(error, "Couldn't reach the insights service — please try again.")
 }
 
 export function ChatPanel({ hotelId }: { hotelId: string }) {
@@ -217,7 +213,7 @@ export function ChatPanel({ hotelId }: { hotelId: string }) {
           return
         }
         const message =
-          error instanceof ApiError ? describeApiError(error) : "Something went wrong — please try again."
+          error instanceof ApiError ? describeChatError(error) : "Something went wrong — please try again."
         if (error instanceof ApiError && error.status === 429) toast.error(message)
         dispatch({ type: "finish", assistantId, error: message })
       } finally {

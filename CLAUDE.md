@@ -31,7 +31,7 @@ All backend calls go through the `api<T>(path, opts)` wrapper in `lib/api.ts`. I
 - Sends `ngrok-skip-browser-warning: true` so ngrok-fronted dev backends work.
 - On a backend 401, clears the stored hotel scope (`resonata.hotel_scope` + the legacy `resonata.selected_hotel_id`) and signs the user out to `/sign-in`.
 - `withQuery` emits a `string[]` param as a repeated key (`?hotel_id=a&hotel_id=b`, blanks dropped, de-duplicated) — how the backend's multi-hotel scope reads it.
-- Throws `ApiError` (with status + parsed body) on non-2xx.
+- Throws `ApiError` (with status + parsed body) on non-2xx. Show errors with `describeApiError(error, fallback?)` from `lib/api-error.ts`, which prefers the server's reason; do not write local formatters.
 
 When adding backend calls, always go through `api()`; do not call `fetch` directly. Streams use `apiStream()` / `apiStreamForm()` from the same file, read with `readSseEvents` (`lib/sse.ts`).
 

@@ -9,8 +9,8 @@ import { RefreshButton } from "@/components/refresh-button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Sidebar } from "@/components/sidebar"
+import { describeApiError } from "@/lib/api-error"
 import {
-  ApiError,
   type NotBookedBreakdownResponse,
   type NotBookedSeasonalityRow,
   fetchNotBookedBreakdown,
@@ -113,7 +113,7 @@ export default function NotBookedReportingPage() {
   const breakdown: LoadState<NotBookedBreakdownResponse> = {
     loading: breakdownLoading,
     data: breakdownData ?? null,
-    error: breakdownErrorRaw ? describeError(breakdownErrorRaw) : null,
+    error: breakdownErrorRaw ? describeApiError(breakdownErrorRaw) : null,
   }
 
   const {
@@ -130,7 +130,7 @@ export default function NotBookedReportingPage() {
   const seasonality: LoadState<NotBookedSeasonalityRow[]> = {
     loading: seasonalityLoading,
     data: seasonalityData ?? null,
-    error: seasonalityErrorRaw ? describeError(seasonalityErrorRaw) : null,
+    error: seasonalityErrorRaw ? describeApiError(seasonalityErrorRaw) : null,
   }
 
   const [refreshing, setRefreshing] = useState(false)
@@ -578,13 +578,4 @@ function shortMonth(value: string): string {
 function formatPercent(value: number | undefined | null): string {
   if (value === undefined || value === null) return "--"
   return Number.isInteger(value) ? `${value}%` : `${value.toFixed(1)}%`
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = (error.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    return error.message
-  }
-  return error instanceof Error ? error.message : String(error)
 }

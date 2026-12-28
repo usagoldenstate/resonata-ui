@@ -15,7 +15,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label"
 import { cn } from "@/lib/utils"
 import {
-  ApiError,
   type HotelDetail,
   type LinesMode,
   type SetupStatus,
@@ -72,41 +71,8 @@ export function hotelSetupHref(hotelId?: string, step?: WizardStep): string {
   return `/dev-pages?${params.toString()}`
 }
 
-// ── Error formatting ────────────────────────────────────────────────────────
-
-type FastApiDetailItem = { loc?: unknown[]; msg?: string }
-
-// Surface the backend's own `detail` text — a plain string for the hand-raised
-// 422s, or the field-by-field list Pydantic produces. Callers render this
-// inline next to the step's Next button.
-export function describeApiError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail =
-      error.body && typeof error.body === "object" && "detail" in error.body
-        ? (error.body as { detail?: unknown }).detail
-        : undefined
-    if (typeof detail === "string" && detail.trim()) return detail
-    if (Array.isArray(detail)) {
-      const parts = (detail as FastApiDetailItem[])
-        .map((item) => {
-          const field = Array.isArray(item.loc)
-            ? item.loc.filter((p) => p !== "body").join(".")
-            : ""
-          const msg = typeof item.msg === "string" ? item.msg : ""
-          return field ? `${field}: ${msg}` : msg
-        })
-        .filter(Boolean)
-      if (parts.length) return parts.join(" · ")
-    }
-    return `${error.status} ${error.message}`
-  }
-  if (error instanceof Error) return error.message
-  return String(error)
-}
-
-export function isAbortError(e: unknown): boolean {
-  return e instanceof DOMException && e.name === "AbortError"
-}
+// The steps import these from here along with the rest of the scaffolding.
+export { describeApiError, isAbortError } from "@/lib/api-error"
 
 // ── Step context ────────────────────────────────────────────────────────────
 
