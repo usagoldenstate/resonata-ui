@@ -669,6 +669,10 @@ export type SalesInquiry = {
   // before the intake finished, so no email was ever sent.
   email_status: "sending" | "sent" | "failed" | "gave_up" | "not_sent"
   email_error_class: string | null
+  // What the provider reported after the send; null or absent = nothing yet,
+  // never a failure. The error is a provider code.
+  provider_delivery_status?: ProviderDeliveryStatus | null
+  provider_delivery_error?: string | null
   sent_at: string | null
   created_at: string
   // "intake_tool" = recorded by the agent on the call. "recovered" = a
@@ -719,6 +723,8 @@ export type CallStats = {
   avg_duration_seconds: number | null
 }
 
+export type ProviderDeliveryStatus = "delivered" | "complained" | "undelivered"
+
 // A link the agent sent the caller during the call — a booking-engine deep
 // link or a PMS card-hold pay link. Mirrors SentLinkSummary in the backend's
 // schemas/call_records.py. `delivery_status` is the ledger's raw status
@@ -729,6 +735,10 @@ export type SentLink = {
   channel: "email" | "sms"
   recipient: string | null
   delivery_status: string
+  // What the provider reported after the send; null or absent = nothing yet,
+  // never a failure. The error is a provider code.
+  provider_delivery_status?: ProviderDeliveryStatus | null
+  provider_delivery_error?: string | null
   sent_at: string | null
   created_at: string
 }

@@ -25,6 +25,7 @@ type Selection = { id: string; hotelId: string }
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
 import { useScopedSWR } from "@/hooks/use-scoped-swr"
 import { confirmDiscardUnsaved } from "@/lib/unsaved-guard"
+import { inquiryEmailProblem } from "@/lib/provider-delivery"
 import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import { ApiError, deleteSalesInquiry, fetchSalesAssignees, fetchSalesDepartmentOptions, formatHeadcount, guestRoomsLabel, fetchSalesInquiries, fetchSalesInquiry, updateSalesInquiry, type SalesFollowUpStatus, type SalesInquiryItem, type SalesInquiryPatch } from "@/lib/api"
 import { EVENT_CATEGORY_LABELS, INQUIRY_KIND_LABELS } from "@/lib/sales-inquiry-labels"
@@ -150,17 +151,19 @@ const pillTone: Record<EmailView, string> = {
   not_sent: "border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-200",
   sending: "border-border bg-muted text-muted-foreground",
 }
-// Why an inquiry has no email, shown as a banner at the top of its panel.
-function notSentReason(row: Pick<SalesInquiryItem, "email_status">): string | null {
+type EmailState = Pick<SalesInquiryItem, "email_status" | "sent_to" | "sent_cc" | "provider_delivery_status" | "provider_delivery_error">
+// Why an inquiry's email did not reach the team, shown as a banner at the top of its panel.
+function notSentReason(row: EmailState): string | null {
   if (row.email_status === "not_sent") return "No email was sent. Follow up on this inquiry from here."
   if (row.email_status === "gave_up") return "The email to your sales team could not be delivered after repeated attempts. Check the recipient email address in Agent Configuration → Sales, and follow up from here."
-  return null
+  return inquiryEmailProblem(row)?.reason ?? null
 }
-function EmailBadge({ row }: { row: Pick<SalesInquiryItem, "email_status"> }) {
-  const view = emailView(row.email_status)
-  return <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium ${pillTone[view]}`}>
+function EmailBadge({ row }: { row: EmailState }) {
+  const problem = inquiryEmailProblem(row)
+  const view = problem ? "not_sent" : emailView(row.email_status)
+  return <span title={problem && row.provider_delivery_error ? `Provider code ${row.provider_delivery_error}` : undefined} className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium ${pillTone[view]}`}>
     {view === "not_sent" ? <AlertTriangle className="size-3.5" /> : view === "emailed" ? <CheckCircle2 className="size-3.5" /> : <Mail className="size-3.5" />}
-    {EMAIL_VIEW_LABEL[view]}
+    {problem?.label ?? EMAIL_VIEW_LABEL[view]}
   </span>
 }
 function StatusSelect({ row, disabled, onChange }: { row: SalesInquiryItem; disabled: boolean; onChange: (status: SalesFollowUpStatus) => void }) {

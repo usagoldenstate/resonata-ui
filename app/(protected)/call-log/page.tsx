@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation"
 import useSWR from "swr"
 import { CallRecordingPlayer } from "@/components/call-recording-player"
 import { describeApiError } from "@/lib/api-error"
+import { linkDeliveryProblem } from "@/lib/provider-delivery"
 import { changeStatusLabel, newStayHeading, stayLines } from "@/lib/reservation-changes"
 import {
   BadgeCheck,
@@ -910,10 +911,17 @@ const sentLinkKindLabels: Record<SentLink["kind"], string> = {
 }
 
 // "Booking link texted to (408) 596-9197" — or, when delivery didn't
-// confirm, the same statement plus a toned status so a failed send stands out.
+// confirm or the provider reported a problem later, the same statement plus a
+// toned status so it stands out.
 function deliveryStatement(link: SentLink): { verb: string; status: { text: string; tone: string } | null } {
   const sms = link.channel === "sms"
-  if (link.delivery_status === "sent") return { verb: sms ? "texted" : "emailed", status: null }
+  if (link.delivery_status === "sent") {
+    const problem = linkDeliveryProblem(link)
+    return {
+      verb: sms ? "texted" : "emailed",
+      status: problem ? { text: problem, tone: "text-destructive" } : null,
+    }
+  }
   const verb = sms ? "text" : "email"
   switch (link.delivery_status) {
     case "gave_up":
@@ -973,7 +981,7 @@ function SentLinkRow({ link }: { link: SentLink }) {
       </h4>
       <p className="min-w-0 break-words text-sm text-card-foreground">
         {verb.charAt(0).toUpperCase() + verb.slice(1)} to {recipient}
-        {status && <span className={status.tone}> · {status.text}</span>}
+        {status && <span className={status.tone} title={link.provider_delivery_error ? `Provider code ${link.provider_delivery_error}` : undefined}> · {status.text}</span>}
       </p>
       <div className="-ml-2.5 mt-1.5 flex flex-wrap items-center gap-1">
         {safe ? (
