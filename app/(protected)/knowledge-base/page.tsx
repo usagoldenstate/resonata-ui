@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Sidebar } from "@/components/sidebar"
 import { describeApiError } from "@/lib/api-error"
-import { api, ApiError } from "@/lib/api"
+import { ApiError, fetchHotelKnowledge, replaceHotelKnowledge } from "@/lib/api"
 import { useHotel, type HotelListItem } from "@/lib/hotel-context"
 import { useCurrentUser } from "@/lib/current-user-context"
 import { KnowledgeTransferButtons } from "@/components/knowledge-base/knowledge-transfer-buttons"
@@ -16,7 +16,6 @@ import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import {
   entriesToSections,
   sectionsToEntries,
-  type KnowledgeEntry,
 } from "@/lib/knowledge-serialize"
 import {
   preserveEdits,
@@ -97,6 +96,11 @@ function KnowledgeBaseEditor({ hotelId, hotel }: { hotelId: string; hotel?: Hote
   // to detect unsaved edits. Null while loading or before first successful load
   // so the dirty indicator doesn't flash during hotel switches.
   const [savedEntriesJson, setSavedEntriesJson] = useState<string | null>(null)
+  // The stored version that baseline is. Sent with a save, so that one made from
+  // an older copy is refused.
+  const [revision, setRevision] = useState<string | null>(null)
+  // Someone else saved first. Local edits stay until the user reloads.
+  const [conflict, setConflict] = useState(false)
   const currentEntriesJson = useMemo(
     () => JSON.stringify(sectionsToEntries(data.sections)),
     [data.sections],
@@ -114,9 +118,7 @@ function KnowledgeBaseEditor({ hotelId, hotel }: { hotelId: string; hotel?: Hote
     setSavedEntriesJson(null)
     ;(async () => {
       try {
-        const entries = await api<KnowledgeEntry[]>(
-          `/api/v1/admin/hotels/${hotelId}/knowledge`,
-        )
+        const { entries, revision } = await fetchHotelKnowledge(hotelId)
         if (cancelled) return
         // The serializer uses structurally-identical but nominally-distinct
         // Section types; cast rather than duplicate the definitions.
@@ -132,6 +134,7 @@ function KnowledgeBaseEditor({ hotelId, hotel }: { hotelId: string; hotel?: Hote
           updatedAt: new Date(),
         }))
         setSavedEntriesJson(JSON.stringify(sectionsToEntries(hydrated)))
+        setRevision(revision)
         setLoadState("ready")
       } catch (e) {
         if (cancelled) return
@@ -201,12 +204,15 @@ function KnowledgeBaseEditor({ hotelId, hotel }: { hotelId: string; hotel?: Hote
   const handleSave = async () => {
     setSaveState("saving")
     setSaveError(null)
+    setConflict(false)
     try {
       const entries = sectionsToEntries(data.sections)
-      const saved = await api<KnowledgeEntry[]>(`/api/v1/admin/hotels/${hotelId}/knowledge`, {
-        method: "PUT",
-        body: { entries },
-      })
+      const { entries: saved, revision: next } = await replaceHotelKnowledge(
+        hotelId,
+        entries,
+        revision,
+      )
+      setRevision(next)
       const stamped = new Map(saved.map(e => [e.topic, e.structured_content as Section]))
       const sections = data.sections.map(s => stamped.get(s.id) ?? s)
       setSavedEntriesJson(JSON.stringify(sectionsToEntries(sections)))
@@ -217,6 +223,7 @@ function KnowledgeBaseEditor({ hotelId, hotel }: { hotelId: string; hotel?: Hote
       // saves can show the indicator again.
       setTimeout(() => setSaveState((s) => (s === "saved" ? "idle" : s)), 3000)
     } catch (e) {
+      setConflict(e instanceof ApiError && e.status === 409)
       setSaveError(
         e instanceof ApiError && e.status === 413
           ? "The server rejected the size of this knowledge base. Your edits are still here. Shorten long entries and save again."
@@ -224,6 +231,13 @@ function KnowledgeBaseEditor({ hotelId, hotel }: { hotelId: string; hotel?: Hote
       )
       setSaveState("error")
     }
+  }
+
+  const reloadSaved = () => {
+    setSaveState("idle")
+    setSaveError(null)
+    setConflict(false)
+    setReloadNonce((n) => n + 1)
   }
 
   const topSaveDisabled = saveState === "saving" || loadState !== "ready"
@@ -291,6 +305,11 @@ function KnowledgeBaseEditor({ hotelId, hotel }: { hotelId: string; hotel?: Hote
               <p className="text-xs text-destructive max-w-md text-right leading-relaxed">
                 {saveError}
               </p>
+            )}
+            {saveState === "error" && conflict && (
+              <Button variant="outline" size="sm" onClick={reloadSaved}>
+                Reload and discard my edits
+              </Button>
             )}
           </div>
         </div>

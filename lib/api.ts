@@ -177,13 +177,24 @@ async function request<T>(
 }
 
 export async function api<T = unknown>(path: string, opts: Options = {}): Promise<T> {
+  return (await apiWithHeaders<T>(path, opts)).data
+}
+
+// api() for the few calls whose response headers matter.
+async function apiWithHeaders<T>(
+  path: string,
+  opts: Options = {},
+): Promise<{ data: T; headers: Headers }> {
   const method = opts.method ?? "GET"
   const body = opts.body !== undefined ? JSON.stringify(opts.body) : undefined
   if (body !== undefined) checkKnowledgeWrite(method, path, body)
-  return request<T>(
+  return request(
     path,
     { method, body, json: true, signal: opts.signal, timeoutMs: opts.timeoutMs },
-    async (res) => (opts.parseJson === false ? (undefined as T) : ((await res.json()) as T)),
+    async (res) => ({
+      data: opts.parseJson === false ? (undefined as T) : ((await res.json()) as T),
+      headers: res.headers,
+    }),
   )
 }
 
@@ -1260,7 +1271,7 @@ export function patchSetupProgress(
   })
 }
 
-// ── Knowledge base (wizard's research step) ─────────────────────────────────
+// ── Knowledge base ──────────────────────────────────────────────────────────
 export type HotelKnowledgeEntry = {
   topic: string
   content: string
@@ -1270,23 +1281,38 @@ export type HotelKnowledgeEntry = {
   sort_order: number
 }
 
+export type HotelKnowledge = {
+  entries: HotelKnowledgeEntry[]
+  // Names the stored version these entries are. Null from a backend that
+  // doesn't send one; saves are then not checked against it.
+  revision: string | null
+}
+
+async function knowledgeRequest(hotelId: string, opts: Options): Promise<HotelKnowledge> {
+  const { data, headers } = await apiWithHeaders<HotelKnowledgeEntry[]>(
+    `/api/v1/admin/hotels/${hotelId}/knowledge`,
+    opts,
+  )
+  return { entries: data, revision: headers.get("X-Knowledge-Revision") }
+}
+
 export function fetchHotelKnowledge(
   hotelId: string,
   opts: Pick<Options, "signal"> = {},
 ) {
-  return api<HotelKnowledgeEntry[]>(
-    `/api/v1/admin/hotels/${hotelId}/knowledge`,
-    opts,
-  )
+  return knowledgeRequest(hotelId, opts)
 }
 
+// `revision` is the one the entries were edited from, never one fetched just
+// for the save: a 409 then means someone else saved in between.
 export function replaceHotelKnowledge(
   hotelId: string,
   entries: HotelKnowledgeEntry[],
+  revision: string | null,
 ) {
-  return api<HotelKnowledgeEntry[]>(`/api/v1/admin/hotels/${hotelId}/knowledge`, {
+  return knowledgeRequest(hotelId, {
     method: "PUT",
-    body: { entries },
+    body: revision === null ? { entries } : { entries, revision },
   })
 }
 
@@ -1375,7 +1401,9 @@ export type HotelPlatformUpdate = {
   // PMS, so the backend 422s a change. Switching discards the stored
   // credentials and the hotel's cached PMS catalog.
   pms_provider?: string
-  // Non-secret PMS behaviour settings (e.g. reservation_source_code).
+  // One key of pms_config, set on its own; null removes it.
+  reservation_source_code?: string | null
+  // Non-secret PMS behaviour settings. Replaces the whole document.
   pms_config?: Record<string, unknown> | null
   reservation_flow?: ReservationFlow
   // Turning this off on an active hotel is refused (422) unless the PMS
