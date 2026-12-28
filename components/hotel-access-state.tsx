@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button"
 
 // Single source of truth for the support contact. Set to a mailto: or an https
 // help URL. Set to null to drop the CTA button entirely.
-const SUPPORT_CONTACT: { label: string; href: string } | null = {
+export const SUPPORT_CONTACT: { label: string; href: string } | null = {
   label: "Contact Resonata",
   href: "mailto:vince@resonata.io",
 }
