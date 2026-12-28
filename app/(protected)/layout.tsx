@@ -1,16 +1,18 @@
 "use client"
 
-import { useEffect } from "react"
+import { useEffect, useRef, useState } from "react"
 import { RedirectToSignIn, useAuth, useClerk } from "@clerk/nextjs"
 import { usePathname, useRouter } from "next/navigation"
 import { SWRConfig } from "swr"
 
 import { AppShellSkeleton } from "@/components/app-shell-skeleton"
+import { SessionEndedDialog } from "@/components/session-ended-dialog"
 import { SingleHotelRequired } from "@/components/single-hotel-required"
 import { CurrentUserProvider } from "@/lib/current-user-context"
 import { HotelProvider, useHotel } from "@/lib/hotel-context"
 import { homeRouteFor, lineRequiredFor } from "@/lib/product-lines"
 import { __setClerkTokenGetter, __setUnauthorizedHandler } from "@/lib/api"
+import { forgetUnsaved, getUnsavedMessage } from "@/lib/unsaved-guard"
 
 // Routes that render a whole organization at once (rows carry a hotel badge).
 // Everything else works one hotel at a time and gets the shared "pick a hotel"
@@ -51,19 +53,26 @@ function LineGate({ children }: { children: React.ReactNode }) {
   return <>{children}</>
 }
 
-function ClerkTokenBridge() {
+function clearStoredScope() {
+  window.localStorage.removeItem("resonata.selected_hotel_id")
+  window.localStorage.removeItem("resonata.hotel_scope")
+}
+
+function ClerkTokenBridge({ onSessionEnded }: { onSessionEnded: () => void }) {
   // ProtectedLayout renders this only after Clerk is loaded and the user is
   // signed in. The slot is written during render; React completes all renders
   // in the tree before any effects fire, so HotelProvider's effect cannot race
   // ahead of this bridge.
   const { getToken } = useAuth()
   const { signOut } = useClerk()
-  __setClerkTokenGetter(() => getToken())
+  __setClerkTokenGetter((options) => getToken(options))
   __setUnauthorizedHandler(async () => {
-    if (typeof window !== "undefined") {
-      window.localStorage.removeItem("resonata.selected_hotel_id")
-      window.localStorage.removeItem("resonata.hotel_scope")
+    // Signing out unmounts the page, so unsaved edits get the user's word first.
+    if (getUnsavedMessage()) {
+      onSessionEnded()
+      return
     }
+    clearStoredScope()
     await signOut({ redirectUrl: "/sign-in" })
   })
   return null
@@ -71,9 +80,27 @@ function ClerkTokenBridge() {
 
 export default function ProtectedLayout({ children }: { children: React.ReactNode }) {
   const { isLoaded, isSignedIn } = useAuth()
+  const { signOut } = useClerk()
+  const [sessionEnded, setSessionEnded] = useState(false)
+  // Once signed in, a page with unsaved edits stays mounted when the session
+  // ends, whoever notices first: the backend (a 401) or Clerk.
+  const wasSignedIn = useRef(false)
+  if (isLoaded && isSignedIn) wasSignedIn.current = true
+  const held = wasSignedIn.current && !isSignedIn && getUnsavedMessage() !== null
+  useEffect(() => {
+    if (held && isLoaded) setSessionEnded(true)
+  }, [held, isLoaded])
+
+  const signInAgain = async () => {
+    forgetUnsaved()
+    setSessionEnded(false)
+    clearStoredScope()
+    await signOut({ redirectUrl: "/sign-in" })
+  }
+
   // Show the app's structure while Clerk's JS boots instead of a blank screen.
-  if (!isLoaded) return <AppShellSkeleton />
-  if (!isSignedIn) return <RedirectToSignIn />
+  if (!isLoaded && !held) return <AppShellSkeleton />
+  if (!isSignedIn && !held) return <RedirectToSignIn />
 
   return (
     <SWRConfig
@@ -89,7 +116,12 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
         dedupingInterval: 15_000,
       }}
     >
-      <ClerkTokenBridge />
+      <ClerkTokenBridge onSessionEnded={() => setSessionEnded(true)} />
+      <SessionEndedDialog
+        open={sessionEnded}
+        onStay={() => setSessionEnded(false)}
+        onSignIn={() => void signInAgain()}
+      />
       <CurrentUserProvider>
         <HotelProvider>
           <ScopeGate>

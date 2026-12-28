@@ -32,7 +32,7 @@ import { useCurrentUser } from "@/lib/current-user-context"
 import { featureFlags } from "@/lib/env"
 import { organizationScopeLabel, useHotel } from "@/lib/hotel-context"
 import { lineRequiredFor, routeAvailable } from "@/lib/product-lines"
-import { confirmDiscardUnsaved } from "@/lib/unsaved-guard"
+import { confirmDiscardUnsaved, forgetUnsaved } from "@/lib/unsaved-guard"
 
 import { BrandLogo } from "@/components/brand-logo"
 import { Button } from "@/components/ui/button"
@@ -246,6 +246,8 @@ export function Sidebar() {
         <button
           type="button"
           onClick={async () => {
+            if (!confirmDiscardUnsaved()) return
+            forgetUnsaved()
             window.localStorage.removeItem("resonata.selected_hotel_id")
             window.localStorage.removeItem("resonata.hotel_scope")
             await signOut({ redirectUrl: "/sign-in" })

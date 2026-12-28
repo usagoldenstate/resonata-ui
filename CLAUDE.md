@@ -29,7 +29,8 @@ All backend calls go through the `api<T>(path, opts)` wrapper in `lib/api.ts`. I
 - Prefixes `NEXT_PUBLIC_API_URL` (set per-env; points at FastAPI, e.g. `http://localhost:8000` in dev).
 - Reads the Clerk session token from the bridge mounted in `app/(protected)/layout.tsx` and sends it as `Authorization: Bearer ...`.
 - Sends `ngrok-skip-browser-warning: true` so ngrok-fronted dev backends work.
-- On a backend 401, clears the stored hotel scope (`resonata.hotel_scope` + the legacy `resonata.selected_hotel_id`) and signs the user out to `/sign-in`.
+- On a backend 401, repeats the request once with a fresh token. If that is refused too, one shared sign-out clears the stored hotel scope (`resonata.hotel_scope` + the legacy `resonata.selected_hotel_id`) and goes to `/sign-in`; with unsaved edits, the protected layout keeps the page mounted and asks first (`components/session-ended-dialog.tsx`).
+- Gives up after two minutes; pass `timeoutMs` (`LONG_TIMEOUT_MS`) for work known to run longer.
 - `withQuery` emits a `string[]` param as a repeated key (`?hotel_id=a&hotel_id=b`, blanks dropped, de-duplicated) — how the backend's multi-hotel scope reads it.
 - Throws `ApiError` (with status + parsed body) on non-2xx. Show errors with `describeApiError(error, fallback?)` from `lib/api-error.ts`, which prefers the server's reason; do not write local formatters.
 

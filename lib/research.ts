@@ -10,7 +10,7 @@ import type { Attribution } from "./kb-sources"
 // duplicates them: lib/ shouldn't depend on app/. They're structurally
 // identical to the UI types.
 
-import { api } from "./api"
+import { api, LONG_TIMEOUT_MS } from "./api"
 
 type ConfidenceLevel = "confirmed" | "likely" | "review" | "missing"
 
@@ -144,6 +144,7 @@ export async function researchProperty(
         section_template: sectionTemplate,
       },
       signal,
+      timeoutMs: LONG_TIMEOUT_MS,
     },
   )
 }

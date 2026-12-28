@@ -17,16 +17,27 @@ type Options = {
   // (research/scrape, etc). AbortError surfaces as a thrown DOMException;
   // callers should catch and ignore rather than treating as failure.
   signal?: AbortSignal
+  // How long the server may take, body included. Set it only for work that is
+  // known to run for minutes.
+  timeoutMs?: number
 }
+
+// Live PMS catalogs can take a while, so the everyday limit is a generous one.
+const DEFAULT_TIMEOUT_MS = 2 * 60_000
+const DOWNLOAD_TIMEOUT_MS = 5 * 60_000
+// Research, auto-fill, document uploads and streams.
+export const LONG_TIMEOUT_MS = 15 * 60_000
 
 // A string[] is emitted as a repeated key (`?hotel_id=a&hotel_id=b`), which
 // is how the backend's multi-hotel scope dependency reads it.
 export type QueryValue = string | number | boolean | string[] | null | undefined
-type TokenGetter = () => Promise<string | null>
+type TokenGetter = (options?: { skipCache?: boolean }) => Promise<string | null>
 type UnauthorizedHandler = () => Promise<void>
 
 let clerkTokenGetter: TokenGetter | null = null
 let unauthorizedHandler: UnauthorizedHandler | null = null
+// Requests that fail together share one run of the handler.
+let endingSession: Promise<void> | null = null
 
 export function __setClerkTokenGetter(getter: TokenGetter) {
   clerkTokenGetter = getter
@@ -59,12 +70,41 @@ export function withQuery(path: string, params: Record<string, QueryValue>): str
   return query ? `${path}?${query}` : path
 }
 
-// Shared by api(), apiStream() and apiStreamForm(): base URL, auth, ngrok
-// header, and non-2xx -> ApiError (clearing the stored scope on a 401).
-async function send(
+function endSession(): Promise<void> {
+  endingSession ??= (unauthorizedHandler?.() ?? Promise.resolve()).finally(() => {
+    endingSession = null
+  })
+  return endingSession
+}
+
+// A new token after a 401, or null when Clerk has no session any more. Throws
+// when Clerk can't be reached, which says nothing about the session.
+async function freshToken(): Promise<string | null> {
+  try {
+    return (await clerkTokenGetter?.({ skipCache: true })) ?? null
+  } catch (error) {
+    const offline =
+      error instanceof TypeError || (error as { code?: unknown } | null)?.code === "clerk_offline"
+    if (offline) throw error
+    return null
+  }
+}
+
+type RequestInitOptions = {
+  method: string
+  body?: BodyInit
+  json: boolean
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+// The one place that calls fetch(): base URL, auth, ngrok header, time limit,
+// and non-2xx -> ApiError. `read` consumes the response inside the time limit.
+async function request<T>(
   path: string,
-  init: { method: string; body?: BodyInit; json: boolean; signal?: AbortSignal },
-): Promise<Response> {
+  init: RequestInitOptions,
+  read: (res: Response) => T | Promise<T>,
+): Promise<T> {
   if (!env.apiUrl) {
     throw new ApiError(
       0,
@@ -73,56 +113,78 @@ async function send(
     )
   }
   const url = `${env.apiUrl.replace(/\/$/, "")}${path}`
-  const headers: Record<string, string> = {
-    "ngrok-skip-browser-warning": "true",
-  }
-  // FormData bodies set their own multipart Content-Type (with boundary).
-  if (init.json) headers["Content-Type"] = "application/json"
-  const token = await clerkTokenGetter?.()
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  if (init.signal?.aborted) cancel()
+  init.signal?.addEventListener("abort", cancel, { once: true })
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    cancel()
+  }, init.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+
+  const attempt = (token: string | null | undefined) => {
+    const headers: Record<string, string> = {
+      "ngrok-skip-browser-warning": "true",
+    }
+    // FormData bodies set their own multipart Content-Type (with boundary).
+    if (init.json) headers["Content-Type"] = "application/json"
+    if (token) headers.Authorization = `Bearer ${token}`
+    return fetch(url, {
+      method: init.method,
+      headers,
+      body: init.body,
+      signal: controller.signal,
+    })
   }
 
-  const res = await fetch(url, {
-    method: init.method,
-    headers,
-    body: init.body,
-    signal: init.signal,
-  })
-
-  if (!res.ok) {
-    if (res.status === 401 && unauthorizedHandler) {
-      if (typeof window !== "undefined") {
-        window.localStorage.removeItem("resonata.selected_hotel_id")
-        window.localStorage.removeItem("resonata.hotel_scope")
+  let stream = false
+  try {
+    let res = await attempt(await clerkTokenGetter?.())
+    if (res.status === 401 && clerkTokenGetter) {
+      // The token may just have expired: try once more with a new one. The
+      // backend checks it before running anything, so nothing happens twice.
+      const token = await freshToken()
+      if (token) res = await attempt(token)
+      if (res.status === 401) await endSession()
+    }
+    if (!res.ok) {
+      let body: unknown = undefined
+      try {
+        body = await res.json()
+      } catch {
+        // non-JSON error body — keep going
       }
-      await unauthorizedHandler()
+      throw new ApiError(res.status, url, statusMessage(res.status), body)
     }
-    let body: unknown = undefined
-    try {
-      body = await res.json()
-    } catch {
-      // non-JSON error body — keep going
+    const result = await read(res)
+    stream = result instanceof Response
+    return result
+  } catch (error) {
+    if (timedOut) {
+      throw new ApiError(
+        0,
+        url,
+        "The server took too long to answer. It may still finish: reload the page to check before trying again.",
+      )
     }
-    throw new ApiError(res.status, url, statusMessage(res.status), body)
+    throw error
+  } finally {
+    clearTimeout(timer)
+    // A stream is still being read, so its caller must stay able to cancel it.
+    if (!stream) init.signal?.removeEventListener("abort", cancel)
   }
-  return res
 }
 
 export async function api<T = unknown>(path: string, opts: Options = {}): Promise<T> {
   const method = opts.method ?? "GET"
   const body = opts.body !== undefined ? JSON.stringify(opts.body) : undefined
   if (body !== undefined) checkKnowledgeWrite(method, path, body)
-  const res = await send(path, {
-    method,
-    body,
-    json: true,
-    signal: opts.signal,
-  })
-  if (opts.parseJson === false) {
-    return undefined as T
-  }
-  return (await res.json()) as T
+  return request<T>(
+    path,
+    { method, body, json: true, signal: opts.signal, timeoutMs: opts.timeoutMs },
+    async (res) => (opts.parseJson === false ? (undefined as T) : ((await res.json()) as T)),
+  )
 }
 
 function streamable(res: Response): Response {
@@ -136,28 +198,40 @@ function streamable(res: Response): Response {
 // can read an SSE body incrementally (see lib/sse.ts). Same base URL, auth,
 // ngrok header, and non-2xx -> ApiError semantics as api(). Used by the
 // reporting insights chat (lib/reporting-chat.ts) — EventSource can't POST or
-// send an Authorization header, hence fetch + reader.
-export async function apiStream(
+// send an Authorization header, hence fetch + reader. The time limit covers the
+// wait for the stream to start, not the stream itself.
+export function apiStream(
   path: string,
   opts: { body: unknown; signal?: AbortSignal },
 ): Promise<Response> {
-  return streamable(
-    await send(path, {
+  return request(
+    path,
+    {
       method: "POST",
       body: JSON.stringify(opts.body),
       json: true,
       signal: opts.signal,
-    }),
+      timeoutMs: LONG_TIMEOUT_MS,
+    },
+    streamable,
   )
 }
 
 // apiStream() for a multipart upload (Knowledge Base "Add from document").
-export async function apiStreamForm(
+export function apiStreamForm(
   path: string,
   opts: { form: FormData; signal?: AbortSignal },
 ): Promise<Response> {
-  return streamable(
-    await send(path, { method: "POST", body: opts.form, json: false, signal: opts.signal }),
+  return request(
+    path,
+    {
+      method: "POST",
+      body: opts.form,
+      json: false,
+      signal: opts.signal,
+      timeoutMs: LONG_TIMEOUT_MS,
+    },
+    streamable,
   )
 }
 
@@ -1907,33 +1981,15 @@ export function fetchPublicSalesRecording(token: string): Promise<Blob> {
   return fetchRecordingAudio(`/api/v1/public/sales-recordings/${encodeURIComponent(token)}`)
 }
 
-async function fetchRecordingAudio(
+function fetchRecordingAudio(
   path: string,
   opts: Pick<Options, "signal"> = {},
 ): Promise<Blob> {
-  if (!env.apiUrl) {
-    throw new ApiError(0, path, "NEXT_PUBLIC_API_URL is not set — UI cannot reach the backend.")
-  }
-  const url = `${env.apiUrl.replace(/\/$/, "")}${path}`
-  const headers: Record<string, string> = { "ngrok-skip-browser-warning": "true" }
-  const token = await clerkTokenGetter?.()
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
-  }
-  const res = await fetch(url, { headers, signal: opts.signal })
-  if (!res.ok) {
-    if (res.status === 401 && unauthorizedHandler) {
-      await unauthorizedHandler()
-    }
-    let body: unknown = undefined
-    try {
-      body = await res.json()
-    } catch {
-      // non-JSON error body — keep going
-    }
-    throw new ApiError(res.status, url, statusMessage(res.status), body)
-  }
-  return res.blob()
+  return request(
+    path,
+    { method: "GET", json: false, signal: opts.signal, timeoutMs: DOWNLOAD_TIMEOUT_MS },
+    (res) => res.blob(),
+  )
 }
 
 export function fetchCallMetricsSummary(
@@ -2287,6 +2343,7 @@ export function autoFillDemoSpec(query: string, signal?: AbortSignal) {
     method: "POST",
     body: { query },
     signal,
+    timeoutMs: LONG_TIMEOUT_MS,
   })
 }
 
