@@ -151,6 +151,18 @@ type AgentNumberChange = { line: string; current: string | null; next: string | 
 type SettingsTab = "general" | "delivery" | "team" | "advanced"
 
 export default function SettingsPage() {
+  const { hotelId } = useHotel()
+  return (
+    <div className="flex min-h-screen bg-background">
+      <Sidebar />
+      {/* A fresh form per hotel: nothing typed or still loading for one can
+          reach another. */}
+      <SettingsForm key={hotelId ?? "none"} />
+    </div>
+  )
+}
+
+function SettingsForm() {
   const { hotelId, hotels, accessState, refresh: refreshHotels } = useHotel()
   const { isPlatformAdmin } = useCurrentUser()
 
@@ -239,11 +251,10 @@ export default function SettingsPage() {
     return () => controller.abort()
   }, [isPlatformAdmin])
 
+  // Bumped by the retry button to run the load again.
+  const [loadAttempt, setLoadAttempt] = useState(0)
   useEffect(() => {
-    if (!hotelId) {
-      setDetail(null)
-      return
-    }
+    if (!hotelId) return
     const controller = new AbortController()
     setLoading(true)
     setLoadError(null)
@@ -258,7 +269,7 @@ export default function SettingsPage() {
         setLoading(false)
       })
     return () => controller.abort()
-  }, [hotelId, applyDetail])
+  }, [hotelId, applyDetail, loadAttempt])
 
   const dirty =
     detail !== null &&
@@ -332,8 +343,11 @@ export default function SettingsPage() {
     }
   }
 
+  const canSave =
+    dirty && !saving && !loading && loadError === null && detail?.hotel_id === hotelId
+
   const handleSaveClick = () => {
-    if (!detail) return
+    if (!canSave) return
     if (agentNumberChanges.length > 0) {
       for (const change of agentNumberChanges) {
         if (change.next && !E164_RE.test(change.next)) {
@@ -498,9 +512,6 @@ export default function SettingsPage() {
     hotels.find((h) => h.hotel_id === hotelId)?.display_name ?? hotelId ?? ""
 
   return (
-    <div className="flex min-h-screen bg-background">
-      <Sidebar />
-
       <main className="app-content min-w-0 flex-1 p-4 sm:p-8">
         {/* Header */}
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
@@ -514,7 +525,7 @@ export default function SettingsPage() {
           </div>
           <Button
             onClick={handleSaveClick}
-            disabled={saving || loading || !detail || !dirty}
+            disabled={!canSave}
             className="bg-primary hover:bg-primary/90 text-white"
           >
             {saving ? (
@@ -594,7 +605,16 @@ export default function SettingsPage() {
         ) : loading ? (
           <StateNotice tone="muted" message="Loading hotel settings..." />
         ) : loadError ? (
-          <StateNotice tone="error" message={loadError} />
+          <div className="space-y-3">
+            <StateNotice tone="error" message={loadError} />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setLoadAttempt((n) => n + 1)}
+            >
+              Try again
+            </Button>
+          </div>
         ) : (
           <fieldset disabled={saving} className="min-w-0 space-y-4">
             <p className="text-xs text-muted-foreground" role="status">
@@ -1461,7 +1481,6 @@ export default function SettingsPage() {
           </fieldset>
         )}
       </main>
-    </div>
   )
 }
 

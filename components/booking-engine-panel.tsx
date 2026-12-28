@@ -103,14 +103,30 @@ export function BookingEnginePanel() {
   const hotelName =
     hotels.find((h) => h.hotel_id === hotelId)?.display_name ?? hotelId ?? ""
 
+  if (hotelLoading) {
+    return <Notice tone="muted" message="Loading booking engine configuration..." />
+  }
+  if (!hotelId) {
+    return <Notice tone="muted" message="Select a hotel to configure its booking engine." />
+  }
+  // A fresh editor per hotel: a late load or save for one can't reach another.
+  return <HotelBookingEngine key={hotelId} hotelId={hotelId} hotelName={hotelName} />
+}
+
+function HotelBookingEngine({ hotelId, hotelName }: { hotelId: string; hotelName: string }) {
   const [state, setState] = React.useState<BookingEngineState | null>(null)
   const [catalog, setCatalog] = React.useState<BookingEnginePmsCatalog | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [loadError, setLoadError] = React.useState<string | null>(null)
 
+  // The newest load wins, and leaving stops it.
+  const controllerRef = React.useRef<AbortController | null>(null)
   const load = React.useCallback(
-    async (signal?: AbortSignal) => {
-      if (!hotelId) return
+    async () => {
+      controllerRef.current?.abort()
+      const controller = new AbortController()
+      controllerRef.current = controller
+      const { signal } = controller
       setLoading(true)
       setLoadError(null)
       setCatalog(null)
@@ -138,16 +154,12 @@ export function BookingEnginePanel() {
   )
 
   React.useEffect(() => {
-    const controller = new AbortController()
-    void load(controller.signal)
-    return () => controller.abort()
+    void load()
+    return () => controllerRef.current?.abort()
   }, [load])
 
-  if (hotelLoading || loading) {
+  if (loading) {
     return <Notice tone="muted" message="Loading booking engine configuration..." />
-  }
-  if (!hotelId) {
-    return <Notice tone="muted" message="Select a hotel to configure its booking engine." />
   }
   if (loadError) {
     return <Notice tone="error" message={loadError} />
@@ -184,7 +196,6 @@ export function BookingEnginePanel() {
   if (provider === "synxis") {
     return (
       <SynxisEditor
-        key={hotelId}
         hotelId={hotelId}
         hotelName={hotelName}
         state={state}
@@ -198,7 +209,6 @@ export function BookingEnginePanel() {
   // Default configurable provider: P3.
   return (
     <P3Editor
-      key={hotelId}
       hotelId={hotelId}
       hotelName={hotelName}
       state={state}

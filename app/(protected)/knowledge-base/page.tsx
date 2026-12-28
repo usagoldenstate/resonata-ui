@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Sidebar } from "@/components/sidebar"
 import { describeApiError } from "@/lib/api-error"
 import { api, ApiError } from "@/lib/api"
-import { useHotel } from "@/lib/hotel-context"
+import { useHotel, type HotelListItem } from "@/lib/hotel-context"
 import { useCurrentUser } from "@/lib/current-user-context"
 import { KnowledgeTransferButtons } from "@/components/knowledge-base/knowledge-transfer-buttons"
 import { HotelLoadError, NoHotelAccess } from "@/components/hotel-access-state"
@@ -45,6 +45,42 @@ export default function KnowledgeBasePage() {
 function KnowledgeBasePageInner() {
   const { hotelId, hotels, loading: hotelLoading, accessState, refresh } =
     useHotel()
+  const hotel = hotels.find((h) => h.hotel_id === hotelId)
+
+  if (hotelLoading) {
+    return (
+      <div className="flex min-h-screen bg-background">
+        <Sidebar />
+        <div className="app-content flex-1 flex items-center justify-center text-sm text-muted-foreground">
+          Loading hotels…
+        </div>
+      </div>
+    )
+  }
+
+  if (!hotelId) {
+    return (
+      <div className="flex min-h-screen bg-background">
+        <Sidebar />
+        {accessState === "error" ? (
+          <HotelLoadError onRetry={refresh} />
+        ) : (
+          <NoHotelAccess />
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex min-h-screen bg-background">
+      <Sidebar />
+      {/* A fresh editor per hotel: a late save or load for one can't reach another. */}
+      <KnowledgeBaseEditor key={hotelId} hotelId={hotelId} hotel={hotel} />
+    </div>
+  )
+}
+
+function KnowledgeBaseEditor({ hotelId, hotel }: { hotelId: string; hotel?: HotelListItem }) {
   // `?section=<id>` opens that editor section (KB Suggestions links here).
   const focusSectionId = useSearchParams().get("section")
   const { isPlatformAdmin } = useCurrentUser()
@@ -68,13 +104,10 @@ function KnowledgeBasePageInner() {
   const kbDirty =
     savedEntriesJson !== null && currentEntriesJson !== savedEntriesJson
 
-  const hotel = hotels.find((h) => h.hotel_id === hotelId)
-
   // Load knowledge from backend whenever the selected hotel changes. The
   // fallback `defaultSections()` stays available when a hotel has never been
   // saved via the UI, so operators start with the full section template.
   useEffect(() => {
-    if (!hotelId) return
     let cancelled = false
     setLoadState("loading")
     setLoadError(null)
@@ -146,9 +179,6 @@ function KnowledgeBasePageInner() {
     query: string,
     signal?: AbortSignal,
   ) => {
-    if (!hotelId) {
-      throw new Error("No hotel selected")
-    }
     const fresh = await researchProperty(
       hotelId,
       query,
@@ -194,7 +224,6 @@ function KnowledgeBasePageInner() {
   }
 
   const handleSave = async () => {
-    if (!hotelId) return
     setSaveState("saving")
     setSaveError(null)
     try {
@@ -222,37 +251,11 @@ function KnowledgeBasePageInner() {
     }
   }
 
-  if (hotelLoading) {
-    return (
-      <div className="flex min-h-screen bg-background">
-        <Sidebar />
-        <div className="app-content flex-1 flex items-center justify-center text-sm text-muted-foreground">
-          Loading hotels…
-        </div>
-      </div>
-    )
-  }
-
-  if (!hotelId) {
-    return (
-      <div className="flex min-h-screen bg-background">
-        <Sidebar />
-        {accessState === "error" ? (
-          <HotelLoadError onRetry={refresh} />
-        ) : (
-          <NoHotelAccess />
-        )}
-      </div>
-    )
-  }
-
   const topSaveDisabled = saveState === "saving" || loadState !== "ready"
   const showDirty =
     kbDirty && saveState !== "saving" && saveState !== "saved"
 
   return (
-    <div className="flex min-h-screen bg-background">
-      <Sidebar />
       <div className="app-content flex-1 flex flex-col overflow-hidden">
         {/* Header */}
         <div className="app-page-header bg-background border-b border-border px-6 py-6 flex flex-wrap gap-4 items-center justify-between shrink-0">
@@ -328,6 +331,5 @@ function KnowledgeBasePageInner() {
           />
         </div>
       </div>
-    </div>
   )
 }

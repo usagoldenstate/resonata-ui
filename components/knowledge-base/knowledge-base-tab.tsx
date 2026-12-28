@@ -374,6 +374,8 @@ function AutoFillCard({
   const [elapsed, setElapsed] = useState(0)
   const [holdIdx, setHoldIdx] = useState(0)
   const abortRef = useRef<AbortController | null>(null)
+  // Leaving the page or switching hotels stops a run in progress.
+  useEffect(() => () => abortRef.current?.abort(), [])
 
   // Tick a 1-second elapsed counter while scanning so the operator sees
   // forward motion even when no other UI element is changing.

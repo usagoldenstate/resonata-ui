@@ -50,7 +50,7 @@ export default function RoomMappingPage() {
 
         {/* Content */}
         <div className="flex-1 overflow-auto bg-muted/30">
-          <RoomMappingTab hotelId={hotelId} />
+          <RoomMappingTab key={hotelId} hotelId={hotelId} />
         </div>
       </div>
     </div>

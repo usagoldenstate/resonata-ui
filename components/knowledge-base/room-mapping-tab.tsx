@@ -1,13 +1,13 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { Bed, Check, ChevronRight, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Textarea } from "@/components/ui/textarea"
-import { describeApiError } from "@/lib/api-error"
+import { describeApiError, isAbortError } from "@/lib/api-error"
 import { cn } from "@/lib/utils"
 import { api } from "@/lib/api"
 
@@ -43,11 +43,17 @@ export function RoomMappingTab({ hotelId }: { hotelId: string }) {
   const [saving, setSaving] = useState<Record<string, "saving" | "saved" | "error">>({})
   const [refreshing, setRefreshing] = useState(false)
 
+  // The newest load wins, and leaving stops it.
+  const controllerRef = useRef<AbortController | null>(null)
   const load = useCallback(async () => {
+    controllerRef.current?.abort()
+    const controller = new AbortController()
+    controllerRef.current = controller
     setLoadError(null)
     try {
       const data = await api<RoomTypeListResponse>(
         `/api/v1/admin/hotels/${hotelId}/room-types`,
+        { signal: controller.signal },
       )
       setResponse(data)
       // Seed the draft state from the server so the textareas start with the
@@ -58,12 +64,14 @@ export function RoomMappingTab({ hotelId }: { hotelId: string }) {
       }
       setDrafts(seeded)
     } catch (e) {
+      if (isAbortError(e)) return
       setLoadError(describeApiError(e))
     }
   }, [hotelId])
 
   useEffect(() => {
     void load()
+    return () => controllerRef.current?.abort()
   }, [load])
 
   const toggle = (id: string) =>
