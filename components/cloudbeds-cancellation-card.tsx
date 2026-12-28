@@ -11,6 +11,8 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { RatePicker } from "@/components/rate-mapping"
+import { draftKey } from "@/lib/drafts"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import { describeApiError } from "@/lib/api-error"
 import { cancellationSentence } from "@/lib/cloudbeds-policy"
 import {
@@ -53,16 +55,25 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmRemove, setConfirmRemove] = useState(false)
+  const [savedDraft, setSavedDraft] = useState("")
 
   const applySetup = useCallback((next: CloudbedsCancellationSetup) => {
     setSetup(next)
-    setPhone(next.saved?.phone_cancellation ?? false)
-    setSources(new Set((next.saved?.allowed_sources ?? []).map((ref) => ref.id)))
-    setRateIdsText((next.saved?.allowed_rate_ids ?? []).join("\n"))
-    setDays(next.saved ? String(next.saved.free_until_days_before_arrival) : "")
-    setTime(next.saved?.free_until_time ?? "")
-    setDetails(next.saved?.policy_details ?? "")
-    setDeposit(next.deposit_policy)
+    const phone = next.saved?.phone_cancellation ?? false
+    const sources = new Set((next.saved?.allowed_sources ?? []).map((ref) => ref.id))
+    const rateIdsText = (next.saved?.allowed_rate_ids ?? []).join("\n")
+    const days = next.saved ? String(next.saved.free_until_days_before_arrival) : ""
+    const time = next.saved?.free_until_time ?? ""
+    const details = next.saved?.policy_details ?? ""
+    const deposit = next.deposit_policy
+    setPhone(phone)
+    setSources(sources)
+    setRateIdsText(rateIdsText)
+    setDays(days)
+    setTime(time)
+    setDetails(details)
+    setDeposit(deposit)
+    setSavedDraft(draftKey([phone, sources, parseRateIds(rateIdsText), days, time, details, deposit]))
     setError(null)
   }, [])
 
@@ -118,6 +129,9 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
       return next
     })
   }
+
+  const dirty = setup !== null && draftKey([phone, sources, rateIds, days, time, details, deposit]) !== savedDraft
+  useUnsavedGuards(dirty, "You have unsaved cancellation and deposit policy changes. Leave anyway?")
 
   const save = async () => {
     if (missing.length || daysNumber === null) return

@@ -3,10 +3,8 @@
 import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
 import { describeApiError, isAbortError } from "@/lib/api-error"
-import {
-  confirmDiscardUnsaved,
-  registerUnsavedGuard,
-} from "@/lib/unsaved-guard"
+import { confirmDiscardUnsaved } from "@/lib/unsaved-guard"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import { TagInput } from "@/components/tag-input"
 import {
   Building2,
@@ -301,22 +299,9 @@ function SettingsForm() {
           productLines !== (detail.lines ?? "reservations") ||
           informationalOnly !== (detail.informational_only ?? false))))
 
-  useEffect(
-    () =>
-      registerUnsavedGuard(() =>
-        dirty ? "You have unsaved Settings changes. Leave anyway?" : null,
-      ),
-    [dirty],
-  )
+  useUnsavedGuards(dirty, "You have unsaved Settings changes. Leave anyway?")
   useEffect(() => {
-    if (!dirty) return
-    setSaved(false)
-    const handler = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = ""
-    }
-    window.addEventListener("beforeunload", handler)
-    return () => window.removeEventListener("beforeunload", handler)
+    if (dirty) setSaved(false)
   }, [dirty])
 
   const [showNumberConfirm, setShowNumberConfirm] = useState(false)
@@ -493,6 +478,16 @@ function SettingsForm() {
     (settingsTab === "advanced" && !isPlatformAdmin)
       ? "general"
       : settingsTab
+  // A tab stays mounted once it has been opened, so a card keeps what was typed
+  // in it. Not before: the Advanced cards read the PMS when they mount.
+  const [openedTabs, setOpenedTabs] = useState<ReadonlySet<SettingsTab>>(new Set())
+  useEffect(() => {
+    setOpenedTabs((prev) => (prev.has(activeSettingsTab) ? prev : new Set(prev).add(activeSettingsTab)))
+  }, [activeSettingsTab])
+  const tabContent = (tab: SettingsTab) => ({
+    value: tab,
+    forceMount: openedTabs.has(tab) || undefined,
+  })
 
   useEffect(() => {
     const syncTab = () => {
@@ -639,7 +634,7 @@ function SettingsForm() {
                   <TabsTrigger value="advanced">Advanced</TabsTrigger>
                 )}
               </TabsList>
-              <TabsContent value="general">
+              <TabsContent {...tabContent("general")} className="data-[state=inactive]:hidden">
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                   <Card className="border-border">
                     <CardHeader className="pb-4">
@@ -799,7 +794,7 @@ function SettingsForm() {
                   )}
                 </div>
               </TabsContent>
-              <TabsContent value="delivery">
+              <TabsContent {...tabContent("delivery")} className="data-[state=inactive]:hidden">
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                   {savedLines.reservations && (
                     <Card className="border-border">
@@ -1030,7 +1025,7 @@ function SettingsForm() {
                 </div>
               </TabsContent>
               {savedLines.sales && (
-                <TabsContent value="team" className="space-y-6">
+                <TabsContent {...tabContent("team")} className="space-y-6 data-[state=inactive]:hidden">
                   <Card className="border-border">
                     <CardHeader className="pb-4">
                       <div className="flex items-center gap-3">
@@ -1207,7 +1202,7 @@ function SettingsForm() {
                 </TabsContent>
               )}
               {isPlatformAdmin && (
-                <TabsContent value="advanced" className="space-y-6">
+                <TabsContent {...tabContent("advanced")} className="space-y-6 data-[state=inactive]:hidden">
                   <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                     Platform admin · Connections and activation
                   </p>

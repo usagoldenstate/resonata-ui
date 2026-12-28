@@ -41,7 +41,7 @@ import {
 } from "@/lib/api"
 import { useCurrentUser } from "@/lib/current-user-context"
 import { useHotel } from "@/lib/hotel-context"
-import { registerUnsavedGuard } from "@/lib/unsaved-guard"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 
 type LoadState = {
   persona: PersonaState | null
@@ -255,25 +255,7 @@ function PersonaOverridePanel() {
     return () => controller.abort()
   }, [load])
 
-  const dirtyRef = React.useRef(dirty)
-  React.useEffect(() => {
-    dirtyRef.current = dirty
-  }, [dirty])
-  React.useEffect(() => {
-    return registerUnsavedGuard(() =>
-      dirtyRef.current ? "You have unsaved persona override changes. Leave anyway?" : null,
-    )
-  }, [])
-
-  React.useEffect(() => {
-    if (!dirty) return
-    const handler = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = ""
-    }
-    window.addEventListener("beforeunload", handler)
-    return () => window.removeEventListener("beforeunload", handler)
-  }, [dirty])
+  useUnsavedGuards(dirty, "You have unsaved persona override changes. Leave anyway?")
 
   const reload = async () => {
     if (dirty && !window.confirm("Discard unsaved persona override changes?")) return

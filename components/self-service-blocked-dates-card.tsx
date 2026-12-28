@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import { describeApiError } from "@/lib/api-error"
 import {
   updateHotelOperatorSettings,
@@ -59,6 +60,7 @@ export function SelfServiceBlockedDatesCard({
 
   const problems = rows.map(rowProblem)
   const dirty = JSON.stringify(rows) !== savedKey
+  useUnsavedGuards(dirty, "You have unsaved blocked dates. Leave anyway?")
   const canSave = (dirty || invalid) && problems.every((problem) => problem === null) && !saving
 
   const update = (index: number, patch: Partial<Row>) =>

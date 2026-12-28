@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { RatePicker } from "@/components/rate-mapping"
+import { draftKey } from "@/lib/drafts"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import { describeApiError } from "@/lib/api-error"
 import {
   AlertDialog,
@@ -64,12 +66,17 @@ export function CloudbedsReservationChangeCard({ hotelId }: { hotelId: string })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmDisable, setConfirmDisable] = useState(false)
+  const [savedDraft, setSavedDraft] = useState("")
 
   const applySetup = useCallback((next: CloudbedsReservationChangeSetup) => {
     setSetup(next)
-    setSources(new Set((next.saved?.allowed_sources ?? []).map((ref) => ref.id)))
-    setRateIdsText((next.saved?.allowed_rate_ids ?? []).join("\n"))
-    setKinds(new Set(next.saved?.allowed_changes ?? ["dates", "guests"]))
+    const sources = new Set((next.saved?.allowed_sources ?? []).map((ref) => ref.id))
+    const rateIdsText = (next.saved?.allowed_rate_ids ?? []).join("\n")
+    const kinds = new Set<string>(next.saved?.allowed_changes ?? ["dates", "guests"])
+    setSources(sources)
+    setRateIdsText(rateIdsText)
+    setKinds(kinds)
+    setSavedDraft(draftKey([sources, parseRateIds(rateIdsText), kinds]))
     setError(null)
   }, [])
 
@@ -119,6 +126,9 @@ export function CloudbedsReservationChangeCard({ hotelId }: { hotelId: string })
     })
   }
   const toggle = (id: string) => toggleIn(setSources, id)
+
+  const dirty = setup !== null && draftKey([sources, rateIds, kinds]) !== savedDraft
+  useUnsavedGuards(dirty, "You have unsaved reservation-change setup changes. Leave anyway?")
 
   const save = async () => {
     if (!readyToSave) return

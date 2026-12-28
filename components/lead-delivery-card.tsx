@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import { describeApiError } from "@/lib/api-error"
 import {
   fetchLeadDeliveryTestPreview,
@@ -76,6 +77,11 @@ function LeadDeliveryEditor({ hotelId, saved, onSaved }: Props) {
     setPreview(null)
     setError(null)
   }
+
+  useUnsavedGuards(
+    !sameConfig(draftValue, emptyDraft(baseline)),
+    "You have unsaved lead delivery changes. Leave anyway?",
+  )
 
   const loadSaved = () => {
     setBaseline(saved)

@@ -36,10 +36,8 @@ import {
   type SalesDepartment,
 } from "@/lib/api"
 import { lineSetOf, type HotelLines, type LineSet } from "@/lib/product-lines"
-import {
-  confirmDiscardUnsaved,
-  registerUnsavedGuard,
-} from "@/lib/unsaved-guard"
+import { confirmDiscardUnsaved } from "@/lib/unsaved-guard"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 
 const DEFAULT_SALES_AFTER_HOURS: SalesAfterHours = {
   enabled: false,
@@ -627,30 +625,7 @@ export function AgentConfigTab({
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
 
-  // In-app navigation guard (sidebar links, hotel selector). Ref keeps the
-  // registered closure stable across dirty toggles.
-  const dirtyRef = useRef(dirty)
-  useEffect(() => {
-    dirtyRef.current = dirty
-  }, [dirty])
-  useEffect(() => {
-    return registerUnsavedGuard(() =>
-      dirtyRef.current
-        ? "You have unsaved Agent Configuration changes. Leave anyway?"
-        : null,
-    )
-  }, [])
-
-  // Refresh/tab-close guard.
-  useEffect(() => {
-    if (!dirty) return
-    const handler = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = ""
-    }
-    window.addEventListener("beforeunload", handler)
-    return () => window.removeEventListener("beforeunload", handler)
-  }, [dirty])
+  useUnsavedGuards(dirty, "You have unsaved Agent Configuration changes. Leave anyway?")
 
   const handleSave = async () => {
     // Nothing loaded yet (or the load failed): saving now would write the

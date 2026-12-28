@@ -70,6 +70,8 @@ export default [
         Blob: "readonly",
         DOMException: "readonly",
         structuredClone: "readonly",
+        setTimeout: "readonly",
+        clearTimeout: "readonly",
       },
     },
   },

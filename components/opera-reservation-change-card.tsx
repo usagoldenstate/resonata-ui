@@ -6,6 +6,8 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { draftKey } from "@/lib/drafts"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import { describeApiError } from "@/lib/api-error"
 import {
   AlertDialog,
@@ -51,12 +53,17 @@ export function OperaReservationChangeCard({ hotelId }: { hotelId: string }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmDisable, setConfirmDisable] = useState(false)
+  const [savedDraft, setSavedDraft] = useState("")
 
   const applySetup = useCallback((next: OperaReservationChangeSetup) => {
     setSetup(next)
-    setSources(new Set(Object.keys(next.saved?.allowed_source_codes ?? {})))
-    setGuarantees(new Set(next.saved?.allowed_guarantee_codes ?? []))
-    setKinds(new Set(next.saved?.allowed_changes ?? ["dates"]))
+    const sources = new Set(Object.keys(next.saved?.allowed_source_codes ?? {}))
+    const guarantees = new Set(next.saved?.allowed_guarantee_codes ?? [])
+    const kinds = new Set<string>(next.saved?.allowed_changes ?? ["dates"])
+    setSources(sources)
+    setGuarantees(guarantees)
+    setKinds(kinds)
+    setSavedDraft(draftKey([sources, guarantees, kinds]))
     setError(null)
   }, [])
 
@@ -95,6 +102,9 @@ export function OperaReservationChangeCard({ hotelId }: { hotelId: string }) {
       return next
     })
   }
+
+  const dirty = setup !== null && draftKey([sources, guarantees, kinds]) !== savedDraft
+  useUnsavedGuards(dirty, "You have unsaved reservation-change setup changes. Leave anyway?")
 
   const save = async () => {
     if (!readyToSave) return

@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useState, useEffect, useRef, useMemo } from "react"
+import { Suspense, useState, useEffect, useMemo } from "react"
 import { useSearchParams } from "next/navigation"
 import { Save, Check, AlertCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -12,7 +12,7 @@ import { useHotel, type HotelListItem } from "@/lib/hotel-context"
 import { useCurrentUser } from "@/lib/current-user-context"
 import { KnowledgeTransferButtons } from "@/components/knowledge-base/knowledge-transfer-buttons"
 import { HotelLoadError, NoHotelAccess } from "@/components/hotel-access-state"
-import { registerUnsavedGuard } from "@/lib/unsaved-guard"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import {
   entriesToSections,
   sectionsToEntries,
@@ -144,32 +144,7 @@ function KnowledgeBaseEditor({ hotelId, hotel }: { hotelId: string; hotel?: Hote
     }
   }, [hotelId, hotel?.display_name, reloadNonce])
 
-  // Refresh/tab-close guard. Fires the browser's native "Leave site?" prompt
-  // when the KB has unsaved edits.
-  useEffect(() => {
-    if (!kbDirty) return
-    const handler = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = ""
-    }
-    window.addEventListener("beforeunload", handler)
-    return () => window.removeEventListener("beforeunload", handler)
-  }, [kbDirty])
-
-  // In-app navigation guard. Sidebar links and the hotel selector check this
-  // via lib/unsaved-guard before changing route/hotel. Ref keeps the registered
-  // closure stable so we don't re-register on every dirty toggle.
-  const kbDirtyRef = useRef(kbDirty)
-  useEffect(() => {
-    kbDirtyRef.current = kbDirty
-  }, [kbDirty])
-  useEffect(() => {
-    return registerUnsavedGuard(() =>
-      kbDirtyRef.current
-        ? "You have unsaved Knowledge Base changes. Leave anyway?"
-        : null,
-    )
-  }, [])
+  useUnsavedGuards(kbDirty, "You have unsaved Knowledge Base changes. Leave anyway?")
 
   // Run an LLM-powered research call for the given URL/property name and
   // splice the result into `data`. Manual edits on existing fields are

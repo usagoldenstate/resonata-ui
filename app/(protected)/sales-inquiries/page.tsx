@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useEffect, useRef, useState } from "react"
+import { Suspense, useRef, useState } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import useSWR from "swr"
@@ -24,7 +24,8 @@ import { useCurrentUser } from "@/lib/current-user-context"
 type Selection = { id: string; hotelId: string }
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
 import { useScopedSWR } from "@/hooks/use-scoped-swr"
-import { confirmDiscardUnsaved, registerUnsavedGuard } from "@/lib/unsaved-guard"
+import { confirmDiscardUnsaved } from "@/lib/unsaved-guard"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import { ApiError, deleteSalesInquiry, fetchSalesAssignees, fetchSalesDepartmentOptions, formatHeadcount, guestRoomsLabel, fetchSalesInquiries, fetchSalesInquiry, updateSalesInquiry, type SalesFollowUpStatus, type SalesInquiryItem, type SalesInquiryPatch } from "@/lib/api"
 import { EVENT_CATEGORY_LABELS, INQUIRY_KIND_LABELS } from "@/lib/sales-inquiry-labels"
 
@@ -507,13 +508,7 @@ function InquiryPanel({ row, timezone, hotelName, reps, staffReady, busy, save, 
   // An erased inquiry is read-only: the server refuses every PATCH (409), so
   // the controls are disabled rather than letting a save bounce.
   const locked = busy || row.erased
-  useEffect(() => {
-    if (!note.trim()) return
-    const unregister = registerUnsavedGuard(() => "Discard your unsaved follow-up note?")
-    const beforeUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = "" }
-    window.addEventListener("beforeunload", beforeUnload)
-    return () => { unregister(); window.removeEventListener("beforeunload", beforeUnload) }
-  }, [note])
+  useUnsavedGuards(note.trim() !== "", "Discard your unsaved follow-up note?")
   const initials = (row.caller_name || "Guest").trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase()
   const existing = isExisting(row)
   const category = row.event_category ? EVENT_CATEGORY_LABELS[row.event_category] : row.event_category_status === "failed" ? "Could not be categorized" : "Categorizing…"

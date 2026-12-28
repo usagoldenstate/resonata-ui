@@ -11,7 +11,8 @@ import { describeApiError } from "@/lib/api-error"
 import { api, type SalesGraphFlow, type SalesGraphNode, type SalesGraphRoute } from "@/lib/api"
 import { answerFields, arrangeGraph, exampleGraph, newQuestion, validateGraph } from "@/lib/sales-flow"
 import { reconcileSalesCanvasNodes, type SalesCanvasNode as FlowNode } from "@/lib/sales-flow-canvas"
-import { confirmDiscardUnsaved, registerUnsavedGuard } from "@/lib/unsaved-guard"
+import { confirmDiscardUnsaved } from "@/lib/unsaved-guard"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import { useCurrentUser } from "@/lib/current-user-context"
 import { SalesFlowTransferButtons } from "@/components/sales-flow-transfer-buttons"
 
@@ -87,7 +88,7 @@ export function SalesFlowBuilder({ hotelId, hotelName }: { hotelId: string; hote
   const graphRef = useRef(graph); graphRef.current = graph
   const snapshot = JSON.stringify(graph)
   const dirty = baseline !== null && snapshot !== baseline
-  const dirtyRef = useRef(dirty); dirtyRef.current = dirty
+  useUnsavedGuards(dirty, "Discard your unsaved script changes?")
   const errors = useMemo(() => validateGraph(graph), [graph])
   const active = graph.nodes.find(n => n.id === selected)
 
@@ -102,8 +103,6 @@ export function SalesFlowBuilder({ hotelId, hotelName }: { hotelId: string; hote
     }).catch(e => { if (!cancelled) setLoadError(describeApiError(e, "Could not load the script.")) })
     return () => { cancelled = true }
   }, [hotelId, retry])
-  useEffect(() => registerUnsavedGuard(() => dirtyRef.current ? "Discard your unsaved script changes?" : null), [])
-  useEffect(() => { const handler = (event: BeforeUnloadEvent) => { if (dirtyRef.current) {event.preventDefault();event.returnValue=""} }; window.addEventListener("beforeunload", handler);return () => window.removeEventListener("beforeunload", handler) }, [])
 
   const edit = useCallback((change: (flow: SalesGraphFlow) => SalesGraphFlow) => {
     setUndo(h => [...h.slice(-49), graphRef.current]); setRedo([]); setSaved(false); setSaveError(null)

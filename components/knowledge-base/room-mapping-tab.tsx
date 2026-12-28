@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Textarea } from "@/components/ui/textarea"
+import { mergeRoomDrafts } from "@/lib/drafts"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import { describeApiError, isAbortError } from "@/lib/api-error"
 import { cn } from "@/lib/utils"
 import { api } from "@/lib/api"
@@ -43,6 +45,13 @@ export function RoomMappingTab({ hotelId }: { hotelId: string }) {
   const [saving, setSaving] = useState<Record<string, "saving" | "saved" | "error">>({})
   const [refreshing, setRefreshing] = useState(false)
 
+  const dirty = (response?.rooms ?? []).some(
+    (room) => (drafts[room.room_type_id] ?? "") !== (room.operator_description ?? ""),
+  )
+  useUnsavedGuards(dirty, "You have unsaved room descriptions. Leave anyway?")
+
+  // The rooms as last loaded or saved; null until the first load.
+  const savedRooms = useRef<RoomTypeRow[] | null>(null)
   // The newest load wins, and leaving stops it.
   const controllerRef = useRef<AbortController | null>(null)
   const load = useCallback(async () => {
@@ -55,17 +64,15 @@ export function RoomMappingTab({ hotelId }: { hotelId: string }) {
         `/api/v1/admin/hotels/${hotelId}/room-types`,
         { signal: controller.signal },
       )
+      const before = savedRooms.current ?? []
+      savedRooms.current = data.rooms
       setResponse(data)
-      // Seed the draft state from the server so the textareas start with the
-      // current value and "dirty" detection is straightforward.
-      const seeded: Record<string, string> = {}
-      for (const r of data.rooms) {
-        seeded[r.room_type_id] = r.operator_description ?? ""
-      }
-      setDrafts(seeded)
+      setDrafts((drafts) => mergeRoomDrafts(drafts, before, data.rooms))
     } catch (e) {
       if (isAbortError(e)) return
-      setLoadError(describeApiError(e))
+      // With rooms on screen, keep them: the drafts there may be unsaved.
+      if (savedRooms.current) toast.error(describeApiError(e))
+      else setLoadError(describeApiError(e))
     }
   }, [hotelId])
 
@@ -79,11 +86,17 @@ export function RoomMappingTab({ hotelId }: { hotelId: string }) {
 
   const saveOne = async (room: RoomTypeRow) => {
     const id = room.room_type_id
+    const sent = drafts[id] ?? ""
     setSaving((prev) => ({ ...prev, [id]: "saving" }))
     try {
       const next = await api<RoomTypeRow>(
         `/api/v1/admin/hotels/${hotelId}/room-types/${encodeURIComponent(id)}`,
-        { method: "PUT", body: { description: drafts[id] ?? "" } },
+        { method: "PUT", body: { description: sent } },
+      )
+      savedRooms.current = (savedRooms.current ?? []).map((r) => (r.room_type_id === id ? next : r))
+      // Show what was stored, unless more was typed meanwhile.
+      setDrafts((prev) =>
+        prev[id] === sent ? { ...prev, [id]: next.operator_description ?? "" } : prev,
       )
       setResponse((prev) =>
         prev

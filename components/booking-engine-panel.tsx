@@ -45,7 +45,7 @@ import {
   updateBookingEngineConfig,
 } from "@/lib/api"
 import { useHotel } from "@/lib/hotel-context"
-import { registerUnsavedGuard } from "@/lib/unsaved-guard"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 
 // ── Shared form primitives ────────────────────────────────────────────────────
 
@@ -294,26 +294,6 @@ function EditorHeader({
       </div>
     </section>
   )
-}
-
-// Shared unsaved-changes guards (router + browser unload).
-function useUnsavedGuards(dirty: boolean, message: string) {
-  const dirtyRef = React.useRef(dirty)
-  React.useEffect(() => {
-    dirtyRef.current = dirty
-  }, [dirty])
-  React.useEffect(() => {
-    return registerUnsavedGuard(() => (dirtyRef.current ? message : null))
-  }, [message])
-  React.useEffect(() => {
-    if (!dirty) return
-    const handler = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = ""
-    }
-    window.addEventListener("beforeunload", handler)
-    return () => window.removeEventListener("beforeunload", handler)
-  }, [dirty])
 }
 
 // ════════════════════════════════════════════════════════════════════════════
