@@ -80,9 +80,10 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
       value={{
         // Revisiting a page repaints instantly from cache while this
         // refetches in the background, instead of every navigation
-        // re-showing a spinner.
+        // re-showing a spinner. A page that should also stay painted while a
+        // filter changes uses useScopedSWR, which never carries data from one
+        // hotel or record to another.
         revalidateOnFocus: true,
-        keepPreviousData: true,
         // Rapid re-renders (e.g. two widgets requesting the same key) share
         // one request instead of hitting the backend twice.
         dedupingInterval: 15_000,

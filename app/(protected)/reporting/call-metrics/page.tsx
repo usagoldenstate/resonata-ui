@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import useSWR from "swr"
 import { AlertTriangle, CalendarDays, Loader2 } from "lucide-react"
 import {
   Bar,
@@ -32,6 +31,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
+import { useScopedSWR } from "@/hooks/use-scoped-swr"
 import {
   ApiError,
   type CallMetricsDailyRow,
@@ -130,7 +130,7 @@ export default function CallMetricsReportingPage() {
     isLoading: summaryLoading,
     error: summaryErrorRaw,
     mutate: refreshSummary,
-  } = useSWR(summaryKey, ([, hid, start, end]) =>
+  } = useScopedSWR(hotelId, summaryKey, ([, hid, start, end]) =>
     fetchCallMetricsSummary({
       hotel_id: hid,
       start_date: start,
@@ -150,7 +150,7 @@ export default function CallMetricsReportingPage() {
     isLoading: hourlyLoading,
     error: hourlyErrorRaw,
     mutate: refreshHourly,
-  } = useSWR(hourlyKey, ([, hid]) => fetchCallMetricsHourly({ hotel_id: hid }))
+  } = useScopedSWR(hotelId, hourlyKey, ([, hid]) => fetchCallMetricsHourly({ hotel_id: hid }))
   const hourly: LoadState<CallMetricsHourlyResponse> = {
     loading: hourlyLoading,
     data: hourlyData ?? null,
@@ -168,7 +168,7 @@ export default function CallMetricsReportingPage() {
     isLoading: dailyLoading,
     error: dailyErrorRaw,
     mutate: refreshDaily,
-  } = useSWR(dailyKey, ([, hid, start, end]) =>
+  } = useScopedSWR(hotelId, dailyKey, ([, hid, start, end]) =>
     fetchCallMetricsDaily({
       hotel_id: hid,
       start_date: start,
@@ -192,7 +192,7 @@ export default function CallMetricsReportingPage() {
     isLoading: monthlyLoading,
     error: monthlyErrorRaw,
     mutate: refreshMonthly,
-  } = useSWR(monthlyKey, ([, hid, start, end]) =>
+  } = useScopedSWR(hotelId, monthlyKey, ([, hid, start, end]) =>
     fetchCallMetricsMonthly({
       hotel_id: hid,
       start_month: start,

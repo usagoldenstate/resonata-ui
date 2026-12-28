@@ -33,6 +33,7 @@ import { ApiError, type FaqResponse, fetchFaqOccurrences, fetchFaqs } from "@/li
 import { dateRangeError, rangeForTimespan } from "@/lib/date-range"
 import { useHotel } from "@/lib/hotel-context"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
+import { useScopedSWR } from "@/hooks/use-scoped-swr"
 
 // Matches the backend's cap for explicit ranges (api/reporting.py) so a
 // too-wide custom range is rejected client-side before it ever hits the
@@ -149,7 +150,8 @@ export default function FAQsPage() {
     isLoading: faqsLoading,
     error: faqsErrorRaw,
     mutate: refreshFaqs,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     hotelId && !debouncedRangeError
       ? (["faqs", hotelId, range.start, range.end] as const)
       : null,

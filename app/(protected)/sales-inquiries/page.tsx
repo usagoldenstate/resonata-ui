@@ -23,6 +23,7 @@ import { useHotel, type HotelListItem } from "@/lib/hotel-context"
 import { useCurrentUser } from "@/lib/current-user-context"
 type Selection = { id: string; hotelId: string }
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
+import { useScopedSWR } from "@/hooks/use-scoped-swr"
 import { confirmDiscardUnsaved, registerUnsavedGuard } from "@/lib/unsaved-guard"
 import { ApiError, deleteSalesInquiry, fetchSalesAssignees, fetchSalesDepartmentOptions, formatHeadcount, guestRoomsLabel, fetchSalesInquiries, fetchSalesInquiry, updateSalesInquiry, type SalesFollowUpStatus, type SalesInquiryItem, type SalesInquiryPatch } from "@/lib/api"
 import { EVENT_CATEGORY_LABELS, INQUIRY_KIND_LABELS } from "@/lib/sales-inquiry-labels"
@@ -241,12 +242,15 @@ function Workspace({ hotels, portfolio, setHotelId, initialInquiry, initialCall 
   const invalidDates = !!(dateFrom && dateTo && dateFrom > dateTo)
   const invalidEventDates = !!(eventFrom && eventTo && eventFrom > eventTo)
   const filters = { q, event_category: category || undefined, inquiry_kind: kind || undefined, status, assigned_rep: owner && owner !== "unassigned" ? owner : undefined, unassigned: owner === "unassigned", department_id: department || undefined, email_status: email ? EMAIL_VIEW_STATUSES[email as EmailView] : undefined, date_from: dateFrom, date_to: dateTo, event_from: eventFrom, event_to: eventTo, budget_value_gte: budgetMinimum, sort, call_id: callId, limit: PAGE_SIZE, offset: page * PAGE_SIZE }
-  const { data, error, isLoading, isValidating, mutate } = useSWR(invalidDates || invalidEventDates ? null : ["sales-inquiries", hotelIds.join(","), filters], () => fetchSalesInquiries(hotelIds, filters), { refreshInterval: 30000 })
+  const { data, error, isLoading, isValidating, mutate } = useScopedSWR(hotelIds.join(","), invalidDates || invalidEventDates ? null : ["sales-inquiries", hotelIds.join(","), filters], () => fetchSalesInquiries(hotelIds, filters), { refreshInterval: 30000 })
   const staff = useSWR<Rosters>(["sales-assignees", hotelIds.join(",")], async () => Object.fromEntries(await Promise.all(hotelIds.map(async id => [id, await fetchSalesAssignees(id)] as const))))
   const linkedRow = !dismissed && callId ? data?.items[0] : undefined
   const current: Selection | null = selected || (linkedRow ? { id: linkedRow.id, hotelId: linkedRow.hotel_id } : null)
   const selectedId = current?.id ?? null
   const detail = useSWR(current ? ["sales-inquiry", current.hotelId, current.id] : null, () => fetchSalesInquiry(current!.hotelId, current!.id), { refreshInterval: 30000 })
+  // The panel, the delete button and its confirmation all use the selected
+  // inquiry's own record, never one left over from another selection.
+  const loaded = detail.data && detail.data.id === selectedId ? detail.data : undefined
   const reps = mergeRosters(staff.data, hotelIds)
   // Current departments plus any its inquiries were routed to before being
   // deleted. Only worth a filter once there is more than one.
@@ -273,12 +277,12 @@ function Workspace({ hotels, portfolio, setHotelId, initialInquiry, initialCall 
     } finally { saving.current = false; setBusy(null) }
   }
   async function confirmDelete() {
-    const target = current
+    const target = loaded
     setConfirmingDelete(false)
     if (!target) return
     setDeleting(true)
     try {
-      await deleteSalesInquiry(target.hotelId, target.id)
+      await deleteSalesInquiry(target.hotel_id, target.id)
       // Close without the unsaved-notes prompt: the notes went with the inquiry.
       setSelected(null)
       setDismissed(true)
@@ -439,12 +443,12 @@ function Workspace({ hotels, portfolio, setHotelId, initialInquiry, initialCall 
           <div className="flex items-center gap-3">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-insights/10 text-brand-insights"><Inbox className="size-4" /></span>
             <div><DialogTitle className="text-base tracking-tight">Sales inquiry</DialogTitle><DialogDescription className="mt-0.5 text-xs">Guest details &amp; follow-up</DialogDescription></div>
-            {isPlatformAdmin && <button type="button" aria-label="Delete inquiry" title="Delete inquiry" disabled={deleting || !detail.data} onClick={() => setConfirmingDelete(true)} className="absolute right-14 top-5 flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50">{deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}</button>}
+            {isPlatformAdmin && <button type="button" aria-label="Delete inquiry" title="Delete inquiry" disabled={deleting || !loaded} onClick={() => setConfirmingDelete(true)} className="absolute right-14 top-5 flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50">{deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}</button>}
             <DialogClose asChild><button aria-label="Close inquiry" className="absolute right-4 top-5 flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"><X className="size-4" /></button></DialogClose>
           </div>
         </DialogHeader>
         <div className="min-h-0 overflow-y-auto overscroll-contain">
-          {detail.error && !detail.data ? <div role="alert" className="p-6">Could not load this inquiry. <button className="underline" onClick={() => void detail.mutate()}>Retry</button></div> : !detail.data ? <div className="p-6" role="status">Loading inquiry…</div> : <InquiryPanel onLeadDeliveryChanged={() => { void detail.mutate(); void mutate() }} key={detail.data.id} row={detail.data} timezone={tzOf(detail.data.hotel_id)} hotelName={portfolio ? nameOf(detail.data.hotel_id) : null} reps={staff.data?.[detail.data.hotel_id] ?? []} staffReady={!!staff.data} busy={!!busy} save={save} setHotelId={setHotelId} />}
+          {detail.error && !loaded ? <div role="alert" className="p-6">Could not load this inquiry. <button className="underline" onClick={() => void detail.mutate()}>Retry</button></div> : !loaded ? <div className="p-6" role="status">Loading inquiry…</div> : <InquiryPanel onLeadDeliveryChanged={() => { void detail.mutate(); void mutate() }} key={loaded.id} row={loaded} timezone={tzOf(loaded.hotel_id)} hotelName={portfolio ? nameOf(loaded.hotel_id) : null} reps={staff.data?.[loaded.hotel_id] ?? []} staffReady={!!staff.data} busy={!!busy} save={save} setHotelId={setHotelId} />}
         </div>
       </DialogContent>
     </Dialog>
@@ -453,7 +457,7 @@ function Workspace({ hotels, portfolio, setHotelId, initialInquiry, initialCall 
         <AlertDialogHeader>
           <AlertDialogTitle>Delete this inquiry?</AlertDialogTitle>
           <AlertDialogDescription>
-            This permanently deletes the sales inquiry{detail.data?.caller_name ? <> from <span className="font-medium text-foreground">{detail.data.caller_name}</span></> : null}, including its follow-up history and notes. The call recording and transcript stay in the call log. This cannot be undone.
+            This permanently deletes the sales inquiry{loaded?.caller_name ? <> from <span className="font-medium text-foreground">{loaded.caller_name}</span></> : null}, including its follow-up history and notes. The call recording and transcript stay in the call log. This cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

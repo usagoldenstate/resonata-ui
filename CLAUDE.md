@@ -35,6 +35,10 @@ All backend calls go through the `api<T>(path, opts)` wrapper in `lib/api.ts`. I
 
 When adding backend calls, always go through `api()`; do not call `fetch` directly. Streams use `apiStream()` / `apiStreamForm()` from the same file, read with `readSseEvents` (`lib/sse.ts`).
 
+### Loading data (`hooks/use-scoped-swr.ts`)
+
+Pages read with SWR. Plain `useSWR` shows only the current key's data. Use `useScopedSWR(scope, key, fetcher)` where a list or report should stay painted while its filter, page or dates change: it keeps the previous data only within one scope (the hotel ids, or the record id). Do not set `keepPreviousData` globally.
+
 ### Hotel selection (`lib/hotel-context.tsx`)
 
 `<HotelProvider>` is mounted only after Clerk reports `isLoaded && isSignedIn` in `app/(protected)/layout.tsx`. It loads `GET /api/v1/me/hotels` once on mount and falls back to the first accessible active hotel on first load.

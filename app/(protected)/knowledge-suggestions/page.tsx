@@ -34,6 +34,7 @@ import {
   fetchKbSuggestions,
   updateKbSuggestionStatus,
 } from "@/lib/api"
+import { useScopedSWR } from "@/hooks/use-scoped-swr"
 import { useHotel } from "@/lib/hotel-context"
 import { kbSuggestionCountsKey, knowledgeBaseHref } from "@/lib/kb-suggestions"
 
@@ -126,7 +127,8 @@ function KnowledgeSuggestionsPageInner() {
     setExpanded(new Set())
   }, [hotelId, tab])
 
-  const { data, isLoading, error, mutate } = useSWR(
+  const { data, isLoading, error, mutate, isPrevious } = useScopedSWR(
+    hotelId,
     hotelId ? listKey(hotelId, status) : null,
     ([, hid, st]) => fetchKbSuggestions({ hotel_id: hid, status: st }),
     { refreshInterval: 30000 },
@@ -176,7 +178,8 @@ function KnowledgeSuggestionsPageInner() {
     incorrect: data.incorrect ?? 0,
   }
   const activity = data?.activity
-  const items = (data?.items ?? [])
+  // While another tab loads, the counts above the list stay; its cards don't.
+  const items = (isPrevious ? [] : data?.items ?? [])
     .filter(
       (s) => status !== "open" || s.kind === (tab === "open" ? "gap" : tab),
     )
@@ -275,14 +278,14 @@ function KnowledgeSuggestionsPageInner() {
             </div>
 
             {error ? <Notice tone="error" message={describeError(error)} /> : null}
-            {isLoading && !data ? (
+            {isLoading && (!data || isPrevious) ? (
               <div className="mb-6 flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" />
                 Loading suggestions...
               </div>
             ) : null}
 
-            {data && items.length === 0 ? (
+            {data && !isPrevious && items.length === 0 ? (
               <Card className="border-border">
                 <CardContent className="flex items-start gap-4 p-6">
                   <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-primary/10">

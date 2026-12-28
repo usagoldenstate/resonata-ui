@@ -57,6 +57,7 @@ import { DateRangeFilter } from "@/components/date-range-filter"
 import { RefreshButton } from "@/components/refresh-button"
 import { Sidebar } from "@/components/sidebar"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
+import { useScopedSWR } from "@/hooks/use-scoped-swr"
 import {
   ApiError,
   type AgentMode,
@@ -1190,7 +1191,7 @@ function CallLogPageInner() {
     isValidating: loading,
     error: errorRaw,
     mutate: refreshCalls,
-  } = useSWR(listKey, ([, ids, off, filter, reason, subcategory, from, to, q, line, mode, callReason, drill, department]) =>
+  } = useScopedSWR(scopeKey || null, listKey, ([, ids, off, filter, reason, subcategory, from, to, q, line, mode, callReason, drill, department]) =>
     fetchCalls({
       hotel_id: ids.split(","),
       limit: PAGE_SIZE,
@@ -1216,7 +1217,8 @@ function CallLogPageInner() {
   // failure the rate tiles just show "—".
   // The tiles follow the line filter (omitted = reservations, the backend
   // default) so a sales-line view counts sales calls.
-  const { data: stats, mutate: refreshStats } = useSWR(
+  const { data: stats, mutate: refreshStats } = useScopedSWR(
+    scopeKey || null,
     scopeKey ? (["call-log-stats", scopeKey, dateFrom, dateTo, effectiveLine] as const) : null,
     ([, ids, from, to, line]) =>
       fetchCallStats({
@@ -1240,12 +1242,14 @@ function CallLogPageInner() {
   // Cached per call id, so re-expanding a previously viewed row (even after
   // navigating away and back) shows the transcript instantly.
   const {
-    data: transcriptDetail,
+    data: loadedDetail,
     isLoading: transcriptLoading,
     error: transcriptErrorRaw,
   } = useSWR(expandedRow ? (["call-transcript", expandedRow] as const) : null, ([, id]) =>
     fetchCallDetail(id),
   )
+  // Only the expanded call's own detail may fill its panels and player.
+  const transcriptDetail = loadedDetail?.id === expandedRow ? loadedDetail : undefined
   const transcriptForExpandedRow: TranscriptState | null = expandedRow
     ? {
         loading: transcriptLoading,

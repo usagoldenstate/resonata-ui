@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
-import useSWR from "swr"
 import { DateRangeFilter } from "@/components/date-range-filter"
 import { InformationalDashboard } from "@/components/informational-dashboard"
 import { RefreshButton } from "@/components/refresh-button"
@@ -43,6 +42,7 @@ import {
 } from "@/lib/date-range"
 import { useHotel } from "@/lib/hotel-context"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
+import { useScopedSWR } from "@/hooks/use-scoped-swr"
 
 // Presentation-only color mapping, keyed on the backend taxonomy category name.
 // Mirrors the Not Booked reporting page so the dashboard tile matches the detail view.
@@ -243,7 +243,8 @@ function BookingsDashboard() {
     data: primaryResult,
     isLoading: primaryLoadingRaw,
     mutate: refreshPrimary,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     hotelId && !debouncedPrimaryRangeError
       ? (["dashboard", hotelId, primaryRange.start, primaryRange.end] as const)
       : null,
@@ -259,7 +260,8 @@ function BookingsDashboard() {
     data: comparisonResult,
     isLoading: comparisonLoadingRaw,
     mutate: refreshComparison,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     hotelId && showComparison && !debouncedComparisonRangeError
       ? (["dashboard", hotelId, comparisonRange.start, comparisonRange.end] as const)
       : null,

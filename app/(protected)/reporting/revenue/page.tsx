@@ -1,7 +1,6 @@
 "use client"
 
 import { useState } from "react"
-import useSWR from "swr"
 import { AlertTriangle, Info, Loader2 } from "lucide-react"
 import {
   Bar,
@@ -32,6 +31,7 @@ import {
   fetchRevenueSummary,
 } from "@/lib/api"
 import { dateRangeError, rangeForLastDays, rangeForTimespan } from "@/lib/date-range"
+import { useScopedSWR } from "@/hooks/use-scoped-swr"
 import { useHotel } from "@/lib/hotel-context"
 
 type CallBasis = "bookable" | "total"
@@ -87,7 +87,8 @@ export default function RevenueReportingPage() {
     isLoading: summaryLoading,
     error: summaryErrorRaw,
     mutate: refreshSummaryData,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     sharedKey ? (["revenue-summary", ...sharedKey] as const) : null,
     ([, hid, s, e]) => fetchRevenueSummary({ hotel_id: hid, start_date: s, end_date: e, basis: "projected" }),
   )
@@ -104,7 +105,8 @@ export default function RevenueReportingPage() {
     isLoading: callsLoading,
     error: callsErrorRaw,
     mutate: refreshCallsData,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     sharedKey ? (["revenue-calls", ...sharedKey] as const) : null,
     ([, hid, s, e]) =>
       fetchCallMetricsSummary({ hotel_id: hid, start_date: s, end_date: e, min_duration_seconds: 0 }),
@@ -121,7 +123,8 @@ export default function RevenueReportingPage() {
     isLoading: notBookedLoading,
     error: notBookedErrorRaw,
     mutate: refreshNotBookedData,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     sharedKey ? (["revenue-not-booked", ...sharedKey] as const) : null,
     ([, hid, s, e]) => fetchNotBookedBreakdown({ hotel_id: hid, start_date: s, end_date: e }),
   )

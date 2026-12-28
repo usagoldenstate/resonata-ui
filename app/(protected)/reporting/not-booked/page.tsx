@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
-import useSWR from "swr"
 import { AlertTriangle, ChevronLeft, Loader2, TrendingDown, TrendingUp } from "lucide-react"
 
 import { DateRangeFilter } from "@/components/date-range-filter"
@@ -20,6 +19,7 @@ import {
 import { dateRangeError, rangeForLastMonths, rangeForTimespan } from "@/lib/date-range"
 import { useHotel } from "@/lib/hotel-context"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
+import { useScopedSWR } from "@/hooks/use-scoped-swr"
 
 // Presentation-only: the category names + counts come from the backend taxonomy;
 // the UI keeps just the color mapping keyed on the stable category name.
@@ -103,7 +103,8 @@ export default function NotBookedReportingPage() {
     isLoading: breakdownLoading,
     error: breakdownErrorRaw,
     mutate: refreshBreakdown,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     hotelId && !debouncedRangeError
       ? (["not-booked-breakdown", hotelId, range.start, range.end] as const)
       : null,
@@ -120,7 +121,8 @@ export default function NotBookedReportingPage() {
     isLoading: seasonalityLoading,
     error: seasonalityErrorRaw,
     mutate: refreshSeasonality,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     hotelId ? (["not-booked-seasonality", hotelId, months.start, months.end] as const) : null,
     ([, hid, start, end]) =>
       fetchNotBookedSeasonality({ hotel_id: hid, start_month: start, end_month: end }),
