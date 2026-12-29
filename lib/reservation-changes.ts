@@ -10,7 +10,7 @@ const STATUS_LABELS: Record<ChangeStatus, string> = {
   looked_up: "Reservation found, but no change was priced",
   unavailable: "The requested stay was not available",
   needs_staff: "Needs front desk review — not changed",
-  quoted: "Price given, but not changed (the caller declined or hung up)",
+  quoted: "Price given, but the change was not made",
   outcome_unknown: "Outcome unknown — check the reservation in the PMS",
   changed: "Changed",
 }

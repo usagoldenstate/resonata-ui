@@ -20,6 +20,8 @@ test('status wording', () => {
   assert.equal(changeStatusLabel('changed'), 'Changed')
   assert.match(changeStatusLabel('changed', true), /check the reservation/)
   assert.equal(changeStatusLabel('a_later_status'), 'Change attempted')
+  // Also the status when the caller agreed and the price then moved.
+  assert.equal(changeStatusLabel('quoted'), 'Price given, but the change was not made')
 })
 
 test('a stay lists its dates, party and total, leaving out what is unknown', () => {
