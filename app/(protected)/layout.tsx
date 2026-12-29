@@ -79,21 +79,25 @@ function ClerkTokenBridge({ onSessionEnded }: { onSessionEnded: () => void }) {
 }
 
 export default function ProtectedLayout({ children }: { children: React.ReactNode }) {
-  const { isLoaded, isSignedIn } = useAuth()
+  const { isLoaded, isSignedIn, userId } = useAuth()
   const { signOut } = useClerk()
-  const [sessionEnded, setSessionEnded] = useState(false)
+  // The user whose session ended with unsaved edits on screen, until they answer.
+  const [endedFor, setEndedFor] = useState<string | null>(null)
   // Once signed in, a page with unsaved edits stays mounted when the session
-  // ends, whoever notices first: the backend (a 401) or Clerk.
-  const wasSignedIn = useRef(false)
-  if (isLoaded && isSignedIn) wasSignedIn.current = true
-  const held = wasSignedIn.current && !isSignedIn && getUnsavedMessage() !== null
+  // ends, whoever notices first: the backend (a 401) or Clerk. It belongs to
+  // this user: they find it as they left it when they sign in from another tab,
+  // and anyone else gets a new page (the key below).
+  const lastUserId = useRef<string | null>(null)
+  if (isLoaded && isSignedIn) lastUserId.current = userId
+  const owner = lastUserId.current
+  const held = owner !== null && !isSignedIn && getUnsavedMessage() !== null
   useEffect(() => {
-    if (held && isLoaded) setSessionEnded(true)
-  }, [held, isLoaded])
+    if (held && isLoaded) setEndedFor(owner)
+  }, [held, isLoaded, owner])
 
   const signInAgain = async () => {
     forgetUnsaved()
-    setSessionEnded(false)
+    setEndedFor(null)
     clearStoredScope()
     await signOut({ redirectUrl: "/sign-in" })
   }
@@ -104,7 +108,10 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
 
   return (
     <SWRConfig
+      key={owner}
       value={{
+        // One user's loaded data is never shown to the next.
+        provider: () => new Map(),
         // Revisiting a page repaints instantly from cache while this
         // refetches in the background, instead of every navigation
         // re-showing a spinner. A page that should also stay painted while a
@@ -116,10 +123,10 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
         dedupingInterval: 15_000,
       }}
     >
-      <ClerkTokenBridge onSessionEnded={() => setSessionEnded(true)} />
+      <ClerkTokenBridge onSessionEnded={() => setEndedFor(owner)} />
       <SessionEndedDialog
-        open={sessionEnded}
-        onStay={() => setSessionEnded(false)}
+        open={endedFor !== null && endedFor === owner}
+        onStay={() => setEndedFor(null)}
         onSignIn={() => void signInAgain()}
       />
       <CurrentUserProvider>

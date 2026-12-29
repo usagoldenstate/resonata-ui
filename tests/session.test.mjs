@@ -1,5 +1,6 @@
 import test, { afterEach, beforeEach, mock } from 'node:test'
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import React from 'react'
 import { act, create } from 'react-test-renderer'
 import { ApiError } from '../lib/api-error.ts'
@@ -102,8 +103,8 @@ test('a request the page cancels stays a cancellation', async () => {
   await assert.rejects(call, error => apiErrors.isAbortError(error))
 })
 
-function layout() {
-  const auth = { isLoaded: true, isSignedIn: true, getToken: async () => 'token' }
+function layout(page = React.createElement('p', null, 'the page')) {
+  const auth = { isLoaded: true, isSignedIn: true, userId: 'a', getToken: async () => 'token' }
   const signedOut = []
   let onUnauthorized
   const Pass = ({ children }) => children
@@ -111,7 +112,7 @@ function layout() {
     '@clerk/nextjs': {
       RedirectToSignIn: () => 'sign-in page',
       useAuth: () => auth,
-      useClerk: () => ({ signOut: async options => { signedOut.push(options.redirectUrl); auth.isSignedIn = false } }),
+      useClerk: () => ({ signOut: async options => { signedOut.push(options.redirectUrl); Object.assign(auth, { isSignedIn: false, userId: null }) } }),
     },
     'next/navigation': { usePathname: () => '/', useRouter: () => ({}) },
     '@/lib/unsaved-guard': guard,
@@ -121,7 +122,7 @@ function layout() {
     '@/components/app-shell-skeleton': { AppShellSkeleton: () => 'skeleton' },
     '@/components/single-hotel-required': { SingleHotelRequired: () => null },
   }).default
-  const element = () => React.createElement(Layout, null, React.createElement('p', null, 'the page'))
+  const element = () => React.createElement(Layout, null, page)
   return { auth, signedOut, element, unauthorized: () => act(async () => { await onUnauthorized() }) }
 }
 
@@ -133,7 +134,7 @@ test('an ended session keeps unsaved edits on screen until the user signs in aga
     await act(async () => { tree = create(app.element()) })
     if (noticedBy === 'backend') await app.unauthorized()
     else {
-      app.auth.isSignedIn = false
+      Object.assign(app.auth, { isSignedIn: false, userId: null })
       await act(async () => tree.update(app.element()))
     }
     assert.match(rendered(tree), /Your session has ended.*the page/)
@@ -145,6 +146,41 @@ test('an ended session keeps unsaved edits on screen until the user signs in aga
     assert.equal(rendered(tree), 'sign-in page')
     await act(async () => tree.unmount())
     unregister(); removed = []
+  }
+})
+
+test('unsaved edits come back to the same user and never reach another one', async () => {
+  // The copy of SWR the layout loads.
+  const { useSWRConfig } = createRequire(import.meta.url)('swr')
+  for (const next of ['a', 'b']) {
+    let draft, setDraft, cache
+    const Editor = () => {
+      ;[draft, setDraft] = React.useState('')
+      cache = useSWRConfig().cache
+      React.useEffect(() => guard.registerUnsavedGuard(() => (draft ? 'Unsaved' : null)), [draft])
+      return React.createElement('p', null, `draft: ${draft}`)
+    }
+    const app = layout(React.createElement(Editor))
+    let tree
+    const show = async auth => { Object.assign(app.auth, auth); await act(async () => tree.update(app.element())) }
+    await act(async () => { tree = create(app.element()) })
+    await act(async () => setDraft('typed by a'))
+    const cacheOfA = cache
+    cache.set('/calls', { data: 'loaded by a' })
+
+    await show({ isSignedIn: false, userId: null })
+    assert.match(rendered(tree), /Your session has ended.*draft: typed by a/)
+    // Signed in again from another tab.
+    await show({ isSignedIn: true, userId: next })
+    if (next === 'a') {
+      assert.match(rendered(tree), /draft: typed by a/)
+      assert.equal(cache, cacheOfA)
+    } else {
+      assert.equal(rendered(tree).trim(), 'draft:')
+      assert.equal(cache.get('/calls'), undefined)
+      assert.equal(guard.getUnsavedMessage(), null)
+    }
+    await act(async () => tree.unmount())
   }
 })
 
