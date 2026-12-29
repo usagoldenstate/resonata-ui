@@ -99,15 +99,21 @@ function dates(row: SalesInquiryItem) {
 // a delivery that gave up or an email that was never composed is the same
 // action: work the inquiry from here. The reason is in the detail panel.
 type EmailView = "emailed" | "sending" | "not_sent"
-const EMAIL_VIEW_STATUSES: Record<EmailView, SalesInquiryItem["email_status"][]> = {
-  emailed: ["sent"],
-  sending: ["sending", "failed"],
-  not_sent: ["not_sent", "gave_up"],
+// What each email filter asks the API for. An email that was sent and then
+// bounced or was marked as spam has its own choice and is not "Emailed", as on
+// its badge.
+type EmailFilter = EmailView | "problem"
+const EMAIL_FILTER_QUERY: Record<EmailFilter, { email_status: SalesInquiryItem["email_status"][]; email_delivery?: "ok" | "problem" }> = {
+  emailed: { email_status: ["sent"], email_delivery: "ok" },
+  sending: { email_status: ["sending", "failed"] },
+  not_sent: { email_status: ["not_sent", "gave_up"] },
+  problem: { email_status: ["sent"], email_delivery: "problem" },
 }
 function emailView(status: SalesInquiryItem["email_status"]): EmailView {
   return status === "sent" ? "emailed" : status === "not_sent" || status === "gave_up" ? "not_sent" : "sending"
 }
 const EMAIL_VIEW_LABEL: Record<EmailView, string> = { emailed: "Emailed", sending: "Sending", not_sent: "Email not sent" }
+const EMAIL_FILTER_LABEL: Record<EmailFilter, string> = { ...EMAIL_VIEW_LABEL, problem: "Bounced or marked as spam" }
 
 // Filters. Search, received date, response status and salesperson are what a
 // sales team triages by every day, so they stay on screen. The rest are added
@@ -245,7 +251,7 @@ function Workspace({ hotels, portfolio, setHotelId, initialInquiry, initialCall 
   const q = useDebouncedValue(search, 300)
   const invalidDates = !!(dateFrom && dateTo && dateFrom > dateTo)
   const invalidEventDates = !!(eventFrom && eventTo && eventFrom > eventTo)
-  const filters = { q, event_category: category || undefined, inquiry_kind: kind || undefined, status, assigned_rep: owner && owner !== "unassigned" ? owner : undefined, unassigned: owner === "unassigned", department_id: department || undefined, email_status: email ? EMAIL_VIEW_STATUSES[email as EmailView] : undefined, date_from: dateFrom, date_to: dateTo, event_from: eventFrom, event_to: eventTo, budget_value_gte: budgetMinimum, sort, call_id: callId, limit: PAGE_SIZE, offset: page * PAGE_SIZE }
+  const filters = { q, event_category: category || undefined, inquiry_kind: kind || undefined, status, assigned_rep: owner && owner !== "unassigned" ? owner : undefined, unassigned: owner === "unassigned", department_id: department || undefined, ...(email ? EMAIL_FILTER_QUERY[email as EmailFilter] : {}), date_from: dateFrom, date_to: dateTo, event_from: eventFrom, event_to: eventTo, budget_value_gte: budgetMinimum, sort, call_id: callId, limit: PAGE_SIZE, offset: page * PAGE_SIZE }
   const { data, error, isLoading, isValidating, mutate } = useScopedSWR(hotelIds.join(","), invalidDates || invalidEventDates ? null : ["sales-inquiries", hotelIds.join(","), filters], () => fetchSalesInquiries(hotelIds, filters), { refreshInterval: 30000 })
   const staff = useSWR<Rosters>(["sales-assignees", hotelIds.join(",")], async () => Object.fromEntries(await Promise.all(hotelIds.map(async id => [id, await fetchSalesAssignees(id)] as const))))
   const linkedRow = !dismissed && callId ? data?.items[0] : undefined
@@ -313,7 +319,7 @@ function Workspace({ hotels, portfolio, setHotelId, initialInquiry, initialCall 
     category: toOptions(EVENT_CATEGORY_LABELS),
     // Only worth filtering once there is more than one department.
     ...((departments.data?.length ?? 0) > 1 ? { department: departments.data!.map(o => ({ value: o.id, label: departmentLabel(o) })) } : {}),
-    email: toOptions(EMAIL_VIEW_LABEL),
+    email: toOptions(EMAIL_FILTER_LABEL),
   }
   const available = (Object.keys(FILTER_LABELS) as FilterKey[]).filter(key => key === "event" || key === "budget" || choiceOptions[key])
   function tagValue(key: FilterKey, values: FilterValues = applied): string | null {

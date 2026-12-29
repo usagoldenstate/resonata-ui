@@ -48,20 +48,16 @@ export function KnowledgeStep({ ctx }: { ctx: StepContext }) {
   // Someone else saved after this step opened: reload before saving again.
   const [conflict, setConflict] = React.useState(false)
   const [loadAttempt, setLoadAttempt] = React.useState(0)
+  // The saved entries could not be read. Saving stays off until they are: a
+  // save replaces them all, and nobody has seen what that would remove.
+  const [loadError, setLoadError] = React.useState<string | null>(null)
 
   React.useEffect(() => {
     const controller = new AbortController()
     fetchHotelKnowledge(hotelId, { signal: controller.signal })
       .then(setExisting)
       .catch((e) => {
-        if (isAbortError(e)) return
-        if (loadAttempt > 0) {
-          // The conflict stands until the newer version has been read.
-          setConflict(true)
-          setError(describeApiError(e))
-          return
-        }
-        setExisting({ entries: [], revision: null })
+        if (!isAbortError(e)) setLoadError(describeApiError(e))
       })
     return () => controller.abort()
   }, [hotelId, loadAttempt])
@@ -115,6 +111,7 @@ export function KnowledgeStep({ ctx }: { ctx: StepContext }) {
   const reloadSaved = () => {
     setConflict(false)
     setError(null)
+    setLoadError(null)
     setExisting(null)
     setLoadAttempt((n) => n + 1)
   }
@@ -188,6 +185,15 @@ export function KnowledgeStep({ ctx }: { ctx: StepContext }) {
                   Reload the saved version
                 </button>{" "}
                 to see what saving would replace.
+              </Notice>
+            ) : null}
+            {loadError ? (
+              <Notice tone="warn">
+                Could not check what this hotel&apos;s knowledge base already holds, so saving is
+                off: it would replace anything there. {loadError}{" "}
+                <button type="button" className="underline" onClick={reloadSaved}>
+                  Try again
+                </button>
               </Notice>
             ) : null}
             <Button
