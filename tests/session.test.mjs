@@ -123,7 +123,7 @@ function layout(page = React.createElement('p', null, 'the page')) {
     '@/components/single-hotel-required': { SingleHotelRequired: () => null },
   }).default
   const element = () => React.createElement(Layout, null, page)
-  return { auth, signedOut, element, unauthorized: () => act(async () => { await onUnauthorized() }) }
+  return { auth, signedOut, element, unauthorized: (saving = false) => act(async () => { await onUnauthorized({ saving }) }) }
 }
 
 test('an ended session keeps unsaved edits on screen until the user signs in again', async () => {
@@ -182,6 +182,48 @@ test('unsaved edits come back to the same user and never reach another one', asy
     }
     await act(async () => tree.unmount())
   }
+})
+
+test('a refused request says whether it was a save', async () => {
+  const api = loadApi()
+  const attempts = []
+  api.__setClerkTokenGetter(async () => 'token')
+  api.__setUnauthorizedHandler(async attempt => { attempts.push(attempt) })
+  answer(() => reply(401))
+  await assert.rejects(api.api('/x'), { status: 401 })
+  await assert.rejects(api.api('/x', { method: 'PUT', body: {} }), { status: 401 })
+  assert.deepEqual(attempts, [{ saving: false }, { saving: true }])
+})
+
+test('after "Stay on this page" only a save asks again, until signed in again', async () => {
+  const unregister = guard.registerUnsavedGuard(() => 'Unsaved')
+  const app = layout()
+  let tree
+  const show = async auth => { Object.assign(app.auth, auth); await act(async () => tree.update(app.element())) }
+  const stay = () => act(async () => { tree.root.find(n => n.props.onStay).props.onStay() })
+  const asked = () => /Your session has ended/.test(rendered(tree))
+  await act(async () => { tree = create(app.element()) })
+
+  await app.unauthorized()
+  assert.ok(asked())
+  await stay()
+  assert.ok(!asked())
+  await app.unauthorized()
+  assert.ok(!asked())
+  // Clerk noticing the same ended session is not news either.
+  await show({ isSignedIn: false, userId: null })
+  assert.match(rendered(tree), /the page/)
+  assert.ok(!asked())
+  await app.unauthorized(true)
+  assert.ok(asked())
+  await stay()
+
+  await show({ isSignedIn: true, userId: 'a' })
+  await app.unauthorized()
+  assert.ok(asked())
+  assert.deepEqual(app.signedOut, [])
+  await act(async () => tree.unmount())
+  unregister()
 })
 
 test('an ended session without edits goes straight to sign-in', async () => {

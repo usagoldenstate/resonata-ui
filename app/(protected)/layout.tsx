@@ -58,7 +58,7 @@ function clearStoredScope() {
   window.localStorage.removeItem("resonata.hotel_scope")
 }
 
-function ClerkTokenBridge({ onSessionEnded }: { onSessionEnded: () => void }) {
+function ClerkTokenBridge({ onSessionEnded }: { onSessionEnded: (saving: boolean) => void }) {
   // ProtectedLayout renders this only after Clerk is loaded and the user is
   // signed in. The slot is written during render; React completes all renders
   // in the tree before any effects fire, so HotelProvider's effect cannot race
@@ -66,10 +66,10 @@ function ClerkTokenBridge({ onSessionEnded }: { onSessionEnded: () => void }) {
   const { getToken } = useAuth()
   const { signOut } = useClerk()
   __setClerkTokenGetter((options) => getToken(options))
-  __setUnauthorizedHandler(async () => {
+  __setUnauthorizedHandler(async ({ saving }) => {
     // Signing out unmounts the page, so unsaved edits get the user's word first.
     if (getUnsavedMessage()) {
-      onSessionEnded()
+      onSessionEnded(saving)
       return
     }
     clearStoredScope()
@@ -79,7 +79,7 @@ function ClerkTokenBridge({ onSessionEnded }: { onSessionEnded: () => void }) {
 }
 
 export default function ProtectedLayout({ children }: { children: React.ReactNode }) {
-  const { isLoaded, isSignedIn, userId } = useAuth()
+  const { isLoaded, isSignedIn, userId, sessionId } = useAuth()
   const { signOut } = useClerk()
   // The user whose session ended with unsaved edits on screen, until they answer.
   const [endedFor, setEndedFor] = useState<string | null>(null)
@@ -91,8 +91,14 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
   if (isLoaded && isSignedIn) lastUserId.current = userId
   const owner = lastUserId.current
   const held = owner !== null && !isSignedIn && getUnsavedMessage() !== null
+  // They chose to stay: background reads that are refused don't ask again, only
+  // an attempt to save does. Until Clerk reports a session again.
+  const stayed = useRef(false)
   useEffect(() => {
-    if (held && isLoaded) setEndedFor(owner)
+    if (isSignedIn) stayed.current = false
+  }, [isSignedIn, sessionId])
+  useEffect(() => {
+    if (held && isLoaded && !stayed.current) setEndedFor(owner)
   }, [held, isLoaded, owner])
 
   const signInAgain = async () => {
@@ -123,10 +129,17 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
         dedupingInterval: 15_000,
       }}
     >
-      <ClerkTokenBridge onSessionEnded={() => setEndedFor(owner)} />
+      <ClerkTokenBridge
+        onSessionEnded={(saving) => {
+          if (saving || !stayed.current) setEndedFor(owner)
+        }}
+      />
       <SessionEndedDialog
         open={endedFor !== null && endedFor === owner}
-        onStay={() => setEndedFor(null)}
+        onStay={() => {
+          stayed.current = true
+          setEndedFor(null)
+        }}
         onSignIn={() => void signInAgain()}
       />
       <CurrentUserProvider>

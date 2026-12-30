@@ -32,7 +32,8 @@ export const LONG_TIMEOUT_MS = 15 * 60_000
 // is how the backend's multi-hotel scope dependency reads it.
 export type QueryValue = string | number | boolean | string[] | null | undefined
 type TokenGetter = (options?: { skipCache?: boolean }) => Promise<string | null>
-type UnauthorizedHandler = () => Promise<void>
+// `saving`: the refused request was not a plain read, so the user is waiting on it.
+type UnauthorizedHandler = (attempt: { saving: boolean }) => Promise<void>
 
 let clerkTokenGetter: TokenGetter | null = null
 let unauthorizedHandler: UnauthorizedHandler | null = null
@@ -70,8 +71,8 @@ export function withQuery(path: string, params: Record<string, QueryValue>): str
   return query ? `${path}?${query}` : path
 }
 
-function endSession(): Promise<void> {
-  endingSession ??= (unauthorizedHandler?.() ?? Promise.resolve()).finally(() => {
+function endSession(saving: boolean): Promise<void> {
+  endingSession ??= (unauthorizedHandler?.({ saving }) ?? Promise.resolve()).finally(() => {
     endingSession = null
   })
   return endingSession
@@ -146,7 +147,7 @@ async function request<T>(
       // backend checks it before running anything, so nothing happens twice.
       const token = await freshToken()
       if (token) res = await attempt(token)
-      if (res.status === 401) await endSession()
+      if (res.status === 401) await endSession(init.method !== "GET")
     }
     if (!res.ok) {
       let body: unknown = undefined
