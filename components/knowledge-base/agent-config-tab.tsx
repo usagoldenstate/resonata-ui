@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import Link from "next/link"
 import { AgentVoiceCard, type AgentVoiceOption } from "@/components/agent-voice-card"
 import { Badge } from "@/components/ui/badge"
+import { describeApiError } from "@/lib/api-error"
 import {
   SalesDepartmentsEditor,
   departmentDrafts,
@@ -30,16 +31,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 import {
   api,
-  ApiError,
   type SalesAfterHours,
   type SalesIntakeQuestion,
   type SalesDepartment,
 } from "@/lib/api"
 import { lineSetOf, type HotelLines, type LineSet } from "@/lib/product-lines"
-import {
-  confirmDiscardUnsaved,
-  registerUnsavedGuard,
-} from "@/lib/unsaved-guard"
+import { confirmDiscardUnsaved } from "@/lib/unsaved-guard"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 
 const DEFAULT_SALES_AFTER_HOURS: SalesAfterHours = {
   enabled: false,
@@ -562,13 +560,7 @@ export function AgentConfigTab({
         applyHotelDetail(hotel)
       } catch (e) {
         if (cancelled) return
-        setLoadError(
-          e instanceof ApiError
-            ? `${e.status} ${e.message}`
-            : e instanceof Error
-              ? e.message
-              : String(e),
-        )
+        setLoadError(describeApiError(e))
       }
     })()
     return () => {
@@ -633,30 +625,7 @@ export function AgentConfigTab({
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
 
-  // In-app navigation guard (sidebar links, hotel selector). Ref keeps the
-  // registered closure stable across dirty toggles.
-  const dirtyRef = useRef(dirty)
-  useEffect(() => {
-    dirtyRef.current = dirty
-  }, [dirty])
-  useEffect(() => {
-    return registerUnsavedGuard(() =>
-      dirtyRef.current
-        ? "You have unsaved Agent Configuration changes. Leave anyway?"
-        : null,
-    )
-  }, [])
-
-  // Refresh/tab-close guard.
-  useEffect(() => {
-    if (!dirty) return
-    const handler = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = ""
-    }
-    window.addEventListener("beforeunload", handler)
-    return () => window.removeEventListener("beforeunload", handler)
-  }, [dirty])
+  useUnsavedGuards(dirty, "You have unsaved Agent Configuration changes. Leave anyway?")
 
   const handleSave = async () => {
     // Nothing loaded yet (or the load failed): saving now would write the
@@ -760,13 +729,6 @@ export function AgentConfigTab({
     // the form. That keeps the dirty indicator honest: stage-1 changes that
     // landed are no longer dirty, stage-2 changes that didn't are still in
     // the user's edits to retry.
-    const formatError = (e: unknown) =>
-      e instanceof ApiError
-        ? `${e.status} ${e.message}`
-        : e instanceof Error
-          ? e.message
-          : String(e)
-
     let hotelSaved = false
     try {
       // Only the fields of the lines this hotel has: a sales-only hotel's
@@ -831,7 +793,7 @@ export function AgentConfigTab({
       onStateChange("saved")
       setTimeout(() => onStateChange((s) => (s === "saved" ? "idle" : s)), 3000)
     } catch (e) {
-      const detail = formatError(e)
+      const detail = describeApiError(e)
       // Stage 2 failed after stage 1 succeeded → resync the form with what
       // actually landed so the dirty indicator is trustworthy. The fetch is
       // best-effort: if it itself fails, we just leave the form alone and

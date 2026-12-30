@@ -60,4 +60,22 @@ export default [
       ],
     },
   },
+  {
+    // Unit tests run directly in Node (node --test).
+    files: ["tests/**"],
+    languageOptions: {
+      globals: {
+        URL: "readonly",
+        URLSearchParams: "readonly",
+        Blob: "readonly",
+        DOMException: "readonly",
+        structuredClone: "readonly",
+        AbortController: "readonly",
+        Response: "readonly",
+        setImmediate: "readonly",
+        setTimeout: "readonly",
+        clearTimeout: "readonly",
+      },
+    },
+  },
 ]

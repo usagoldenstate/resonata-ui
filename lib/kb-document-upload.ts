@@ -5,7 +5,8 @@
 // `progress` {done, total}, then one `result` or `error` {message}.
 
 import { documentTemplate } from "./kb-limits"
-import { ApiError, apiStreamForm } from "./api"
+import { apiStreamForm } from "./api"
+import { ApiError, describeApiError, isAbortError } from "./api-error"
 import type { DocumentExtractResult } from "./kb-documents"
 import type { ResearchSection } from "./research"
 import { readSseEvents } from "./sse"
@@ -55,15 +56,16 @@ export async function extractDocument(
   throw new Error("The connection was lost before the document was read. Try again.")
 }
 
+// Local wrapper: uploads word a 413, a 429 and a failed connection their own way.
 function uploadErrorMessage(e: unknown): string {
-  if (e instanceof DOMException && e.name === "AbortError") throw e
+  if (isAbortError(e)) throw e
   if (e instanceof ApiError) {
     if (e.status === 413) return "This file is too large to upload."
     if (e.status === 429) return "Too many uploads at once. Wait a minute and try again."
-    const detail = (e.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    if (e.status === 404) return "This hotel couldn't be found."
-    return `Upload failed (${e.status}).`
+    return describeApiError(
+      e,
+      e.status === 404 ? "This hotel couldn't be found." : `Upload failed (${e.status}).`,
+    )
   }
   return "Upload failed. Check your connection and try again."
 }

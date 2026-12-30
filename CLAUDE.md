@@ -5,11 +5,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 - `npm run dev` — start Next.js dev server at http://localhost:3000
-- `npm run build` — production build (note: `next.config.mjs` sets `typescript.ignoreBuildErrors: true`, so `tsc --noEmit` is the reliable type check)
+- `npm run build` — production build (fails on a TypeScript error)
 - `npm run start` — serve the production build
 - `npm run lint` — `eslint .`
-
-- `node --test tests/*.test.mjs` — the unit tests (Node's built-in runner, importing the `.ts` files in `lib/` directly; there is no npm script). Keep logic worth testing in a pure `lib/` file so these can load it.
+- `npm run typecheck` — generates Next's route types, then `tsc --noEmit`
+- `npm test` — the unit tests, `node --test tests/*.test.mjs` (Node's built-in runner, importing the `.ts` files in `lib/` directly). Keep logic worth testing in a pure `lib/` file so these can load it.
+- `npm run check` — lint, typecheck and tests; `.github/workflows/ci.yml` runs this and the build on every push and pull request
 
 ## Architecture
 
@@ -28,11 +29,16 @@ All backend calls go through the `api<T>(path, opts)` wrapper in `lib/api.ts`. I
 - Prefixes `NEXT_PUBLIC_API_URL` (set per-env; points at FastAPI, e.g. `http://localhost:8000` in dev).
 - Reads the Clerk session token from the bridge mounted in `app/(protected)/layout.tsx` and sends it as `Authorization: Bearer ...`.
 - Sends `ngrok-skip-browser-warning: true` so ngrok-fronted dev backends work.
-- On a backend 401, clears the stored hotel scope (`resonata.hotel_scope` + the legacy `resonata.selected_hotel_id`) and signs the user out to `/sign-in`.
+- On a backend 401, repeats the request once with a fresh token. If that is refused too, one shared sign-out clears the stored hotel scope (`resonata.hotel_scope` + the legacy `resonata.selected_hotel_id`) and goes to `/sign-in`; with unsaved edits, the protected layout keeps the page mounted and asks first (`components/session-ended-dialog.tsx`); after "Stay on this page" only a refused save asks again, not a refused read.
+- Gives up after two minutes; pass `timeoutMs` (`LONG_TIMEOUT_MS`) for work known to run longer.
 - `withQuery` emits a `string[]` param as a repeated key (`?hotel_id=a&hotel_id=b`, blanks dropped, de-duplicated) — how the backend's multi-hotel scope reads it.
-- Throws `ApiError` (with status + parsed body) on non-2xx.
+- Throws `ApiError` (with status + parsed body) on non-2xx. Show errors with `describeApiError(error, fallback?)` from `lib/api-error.ts`, which prefers the server's reason; do not write local formatters.
 
 When adding backend calls, always go through `api()`; do not call `fetch` directly. Streams use `apiStream()` / `apiStreamForm()` from the same file, read with `readSseEvents` (`lib/sse.ts`).
+
+### Loading data (`hooks/use-scoped-swr.ts`)
+
+Pages read with SWR. Plain `useSWR` shows only the current key's data. Use `useScopedSWR(scope, key, fetcher)` where a list or report should stay painted while its filter, page or dates change: it keeps the previous data only within one scope (the hotel ids, or the record id). Do not set `keepPreviousData` globally.
 
 ### Hotel selection (`lib/hotel-context.tsx`)
 
@@ -57,7 +63,7 @@ Pages that aren't wired to the backend yet are hidden behind `NEXT_PUBLIC_SHOW_*
 - `components/sidebar.tsx` hides nav items.
 - `proxy.ts` combines Clerk route protection with direct-navigation redirects (including bookmarks) to `/knowledge-base` as the fallback.
 
-`lib/env.ts` exports the parsed flags (`featureFlags`, `pageFlagByPrefix`, `dashboardVisible`). The dashboard lives at `/` and is handled as an exact-match special case in the proxy — do not add it to the prefix list. Proxy env is frozen at build time (edge runtime), so flag changes require a redeploy.
+`lib/env.ts` exports the parsed flags (`featureFlags`, `pageFlagByPrefix`, `dashboardVisible`). The dashboard lives at `/` and is handled as an exact-match special case in the proxy — do not add it to the prefix list. The proxy runs on Node.js, but `NEXT_PUBLIC_*` values are inlined at build time, so flag changes require a redeploy.
 
 ### Sidebar and unsaved edits (`components/sidebar.tsx`, `lib/unsaved-guard.ts`)
 
@@ -93,9 +99,9 @@ The Knowledge Base editor stores rich sections (plain field lists, catalog table
 
 - shadcn/ui (style: `new-york`, base color: `neutral`) — config in `components.json`, components in `components/ui/`. Aliases: `@/components`, `@/components/ui`, `@/lib`, `@/hooks`.
 - Tailwind v4 (`@tailwindcss/postcss`), global CSS at `app/globals.css`, CSS variables enabled.
-- `lucide-react` for icons, `sonner` for toasts, `recharts` for charts, `react-hook-form` + `zod` for forms.
+- `lucide-react` for icons, `sonner` for toasts, `recharts` for charts, `react-hook-form` for forms.
 
 ## Notes
 
-- This repo is linked to a v0 project; edits made in v0 push commits directly to `main` and deploy via Vercel. Be aware that v0-generated commits may land alongside hand edits.
-- `next.config.mjs` has `typescript.ignoreBuildErrors: true` and `images.unoptimized: true` — typecheck explicitly (`npx tsc --noEmit`) rather than relying on `next build` to catch TS errors.
+- This repo is linked to a v0 project; v0 should work on its own branch and land through a pull request (see README). Every merge to `main` deploys via Vercel. Be aware that v0-generated commits may land alongside hand edits.
+- `next.config.mjs` has `images.unoptimized: true`.

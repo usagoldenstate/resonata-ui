@@ -1,12 +1,13 @@
 "use client"
 
 import { useCallback, useEffect, useReducer, useRef } from "react"
-import { MessageSquareText, Sparkles } from "lucide-react"
+import { MessageSquareText, Plus, Sparkles } from "lucide-react"
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { ApiError } from "@/lib/api"
+import { ApiError, describeApiError } from "@/lib/api-error"
+import { buildHistory } from "@/lib/chat-history"
 import {
   type ChatSseEvent,
   type ChatTurn,
@@ -35,6 +36,7 @@ type Action =
   | { type: "send"; userId: string; assistantId: string; text: string }
   | { type: "sse"; assistantId: string; event: ChatSseEvent }
   | { type: "finish"; assistantId: string; error?: string }
+  | { type: "reset" }
 
 const initialState: State = {
   turns: [],
@@ -125,6 +127,13 @@ function applySse(state: State, assistantId: string, sse: ChatSseEvent): State {
 }
 
 function reducer(state: State, action: Action): State {
+  // A stream stopped by "New chat" has no turn left to report to.
+  if (
+    (action.type === "sse" || action.type === "finish") &&
+    !state.turns.some((turn) => turn.id === action.assistantId)
+  ) {
+    return state
+  }
   switch (action.type) {
     case "send":
       return {
@@ -148,18 +157,22 @@ function reducer(state: State, action: Action): State {
             : turn,
         ),
       }
+    case "reset":
+      return { ...state, turns: [], streaming: false }
     default:
       return state
   }
 }
 
-function describeApiError(error: ApiError): string {
-  const detail = (error.body as { detail?: { message?: string } | string } | undefined)?.detail
-  if (typeof detail === "string") return detail
-  if (detail?.message) return detail.message
-  if (error.status === 429) return "You've reached this month's included insights questions."
-  if (error.status === 404) return "Insights chat isn't enabled for this hotel yet."
-  return "Couldn't reach the insights service — please try again."
+// Local wrapper: here a 429 or a 404 without a reason has its own meaning.
+function describeChatError(error: ApiError): string {
+  if (error.status === 429) {
+    return describeApiError(error, "You've reached this month's included insights questions.")
+  }
+  if (error.status === 404) {
+    return describeApiError(error, "Insights chat isn't enabled for this hotel yet.")
+  }
+  return describeApiError(error, "Couldn't reach the insights service — please try again.")
 }
 
 export function ChatPanel({ hotelId }: { hotelId: string }) {
@@ -178,11 +191,7 @@ export function ChatPanel({ hotelId }: { hotelId: string }) {
     async (text: string) => {
       const userId = `u-${++idRef.current}`
       const assistantId = `a-${idRef.current}`
-      // Only completed exchanges go into history (mirrors the backend cap).
-      const history = state.turns
-        .filter((turn) => turn.status === "done" && turn.text)
-        .slice(-30)
-        .map((turn) => ({ role: turn.role, content: turn.text }))
+      const history = buildHistory(state.turns)
       dispatch({ type: "send", userId, assistantId, text })
 
       const controller = new AbortController()
@@ -204,15 +213,20 @@ export function ChatPanel({ hotelId }: { hotelId: string }) {
           return
         }
         const message =
-          error instanceof ApiError ? describeApiError(error) : "Something went wrong — please try again."
+          error instanceof ApiError ? describeChatError(error) : "Something went wrong — please try again."
         if (error instanceof ApiError && error.status === 429) toast.error(message)
         dispatch({ type: "finish", assistantId, error: message })
       } finally {
-        abortRef.current = null
+        if (abortRef.current === controller) abortRef.current = null
       }
     },
     [hotelId, state.turns],
   )
+
+  const startNewChat = () => {
+    abortRef.current?.abort()
+    dispatch({ type: "reset" })
+  }
 
   const empty = state.turns.length === 0
 
@@ -223,6 +237,15 @@ export function ChatPanel({ hotelId }: { hotelId: string }) {
           <Badge variant="outline" className="border-amber-400/50 text-amber-600">
             {state.remainingMessages} questions left this month
           </Badge>
+        </div>
+      )}
+
+      {!empty && (
+        <div className="mb-3 flex justify-end">
+          <Button variant="outline" size="sm" onClick={startNewChat}>
+            <Plus className="mr-1 h-3.5 w-3.5" />
+            New chat
+          </Button>
         </div>
       )}
 

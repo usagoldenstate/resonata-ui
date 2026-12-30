@@ -10,8 +10,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
+import { describeApiError } from "@/lib/api-error"
 import {
-  ApiError,
   fetchLeadDeliveryTestPreview,
   sendLeadDeliveryTest,
   updateHotelPlatformSettings,
@@ -25,19 +26,6 @@ import { leadReasonText } from "@/lib/lead-delivery-labels"
 const PROVIDER = "salesforce_web_to_lead"
 const DEFAULT_LEAD_SOURCE = "Resonata - phone inquiry"
 const MAX_EXTRA_FIELDS = 20
-
-function errorText(cause: unknown): string {
-  if (cause instanceof ApiError && cause.body && typeof cause.body === "object") {
-    const detail = (cause.body as { detail?: unknown }).detail
-    if (typeof detail === "string") return detail
-    if (Array.isArray(detail)) {
-      return detail
-        .map(item => (typeof item === "object" && item && "msg" in item ? String(item.msg) : String(item)))
-        .join("; ")
-    }
-  }
-  return cause instanceof Error ? cause.message : String(cause)
-}
 
 function sameConfig(a: LeadDeliveryConfig | null, b: LeadDeliveryConfig | null) {
   return JSON.stringify(a) === JSON.stringify(b)
@@ -90,6 +78,11 @@ function LeadDeliveryEditor({ hotelId, saved, onSaved }: Props) {
     setError(null)
   }
 
+  useUnsavedGuards(
+    !sameConfig(draftValue, emptyDraft(baseline)),
+    "You have unsaved lead delivery changes. Leave anyway?",
+  )
+
   const loadSaved = () => {
     setBaseline(saved)
     setDraftValue(emptyDraft(saved))
@@ -119,7 +112,7 @@ function LeadDeliveryEditor({ hotelId, saved, onSaved }: Props) {
       onSaved(detail)
       toast.success(value ? "Lead delivery saved" : "Lead delivery removed")
     } catch (cause) {
-      setError(errorText(cause))
+      setError(describeApiError(cause))
     } finally {
       setSaving(false)
     }
@@ -133,7 +126,7 @@ function LeadDeliveryEditor({ hotelId, saved, onSaved }: Props) {
     try {
       setPreview(await fetchLeadDeliveryTestPreview(hotelId))
     } catch (cause) {
-      setError(errorText(cause))
+      setError(describeApiError(cause))
     } finally {
       testInFlight.current = false
       setTesting(false)
@@ -157,7 +150,7 @@ function LeadDeliveryEditor({ hotelId, saved, onSaved }: Props) {
       }
     } catch (cause) {
       setPreview(null)
-      setError(errorText(cause))
+      setError(describeApiError(cause))
     } finally {
       testInFlight.current = false
       setTesting(false)

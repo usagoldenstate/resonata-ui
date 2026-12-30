@@ -7,10 +7,12 @@ import "@xyflow/react/dist/style.css"
 import { ArrowLeft, ArrowRight, Check, ChevronDown, Flag, GitBranch, LayoutGrid, MessageSquare, Play, Plus, RotateCcw, Save, Trash2, Undo2, Redo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
+import { describeApiError } from "@/lib/api-error"
 import { api, type SalesGraphFlow, type SalesGraphNode, type SalesGraphRoute } from "@/lib/api"
 import { answerFields, arrangeGraph, exampleGraph, newQuestion, validateGraph } from "@/lib/sales-flow"
 import { reconcileSalesCanvasNodes, type SalesCanvasNode as FlowNode } from "@/lib/sales-flow-canvas"
-import { confirmDiscardUnsaved, registerUnsavedGuard } from "@/lib/unsaved-guard"
+import { confirmDiscardUnsaved } from "@/lib/unsaved-guard"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import { useCurrentUser } from "@/lib/current-user-context"
 import { SalesFlowTransferButtons } from "@/components/sales-flow-transfer-buttons"
 
@@ -86,7 +88,7 @@ export function SalesFlowBuilder({ hotelId, hotelName }: { hotelId: string; hote
   const graphRef = useRef(graph); graphRef.current = graph
   const snapshot = JSON.stringify(graph)
   const dirty = baseline !== null && snapshot !== baseline
-  const dirtyRef = useRef(dirty); dirtyRef.current = dirty
+  useUnsavedGuards(dirty, "Discard your unsaved script changes?")
   const errors = useMemo(() => validateGraph(graph), [graph])
   const active = graph.nodes.find(n => n.id === selected)
 
@@ -98,11 +100,9 @@ export function SalesFlowBuilder({ hotelId, hotelName }: { hotelId: string; hote
       if (!hotel.sales_intake_graph) throw new Error("The backend needs the graph-builder update before this script can be edited.")
       setGraph(hotel.sales_intake_graph); setRecommended(hotel.sales_intake_recommended_graph)
       setBaseline(JSON.stringify(hotel.sales_intake_graph)); setSelected(hotel.sales_intake_graph.entry_id)
-    }).catch(e => { if (!cancelled) setLoadError(e instanceof Error ? e.message : "Could not load the script.") })
+    }).catch(e => { if (!cancelled) setLoadError(describeApiError(e, "Could not load the script.")) })
     return () => { cancelled = true }
   }, [hotelId, retry])
-  useEffect(() => registerUnsavedGuard(() => dirtyRef.current ? "Discard your unsaved script changes?" : null), [])
-  useEffect(() => { const handler = (event: BeforeUnloadEvent) => { if (dirtyRef.current) {event.preventDefault();event.returnValue=""} }; window.addEventListener("beforeunload", handler);return () => window.removeEventListener("beforeunload", handler) }, [])
 
   const edit = useCallback((change: (flow: SalesGraphFlow) => SalesGraphFlow) => {
     setUndo(h => [...h.slice(-49), graphRef.current]); setRedo([]); setSaved(false); setSaveError(null)
@@ -169,7 +169,7 @@ export function SalesFlowBuilder({ hotelId, hotelName }: { hotelId: string; hote
       const hotel = await api<HotelScript>(`/api/v1/admin/hotels/${encodeURIComponent(hotelId)}`,{method:"PUT",body:{sales_intake_flow:submitted}})
       const result = hotel.sales_intake_graph
       setBaseline(JSON.stringify(result));setGraph(current=>JSON.stringify(current)===submittedJson?result:current);setSaved(true)
-    } catch(e) {setSaveError(e instanceof Error?e.message:"Could not save. Your draft is still here.")} finally {setSaving(false)}
+    } catch(e) {setSaveError(describeApiError(e, "Could not save. Your draft is still here."))} finally {setSaving(false)}
   }
 
   return <div className="flex h-dvh min-h-[600px] flex-col bg-background">

@@ -273,13 +273,9 @@ export function PmsStep({ ctx }: { ctx: StepContext }) {
   }
 
   const saveSourceCode = async () => {
-    // pms_config is replaced wholesale by the PATCH, so merge rather than
-    // overwrite — the cancellation setup keeps its own keys in there.
-    const nextConfig: Record<string, unknown> = { ...(detail.pms_config ?? {}) }
-    const trimmed = sourceCode.trim()
-    if (trimmed) nextConfig.reservation_source_code = trimmed
-    else delete nextConfig.reservation_source_code
-    await updateHotelPlatformSettings(hotelId, { pms_config: nextConfig })
+    const next = sourceCode.trim() || null
+    if (next === (detail.pms_config?.reservation_source_code ?? null)) return
+    await updateHotelPlatformSettings(hotelId, { reservation_source_code: next })
   }
 
   const continueOn = async () => {

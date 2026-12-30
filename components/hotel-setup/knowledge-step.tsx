@@ -13,7 +13,8 @@ import {
   fetchHotelKnowledge,
   patchSetupProgress,
   replaceHotelKnowledge,
-  type HotelKnowledgeEntry,
+  ApiError,
+  type HotelKnowledge,
 } from "@/lib/api"
 import { sectionsToEntries } from "@/lib/knowledge-serialize"
 import { researchProperty, type ResearchSection } from "@/lib/research"
@@ -41,20 +42,25 @@ export function KnowledgeStep({ ctx }: { ctx: StepContext }) {
   const [query, setQuery] = React.useState("")
   const [researching, setResearching] = React.useState(false)
   const [draft, setDraft] = React.useState<ResearchSection[] | null>(null)
-  const [existing, setExisting] = React.useState<HotelKnowledgeEntry[] | null>(null)
+  const [existing, setExisting] = React.useState<HotelKnowledge | null>(null)
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  // Someone else saved after this step opened: reload before saving again.
+  const [conflict, setConflict] = React.useState(false)
+  const [loadAttempt, setLoadAttempt] = React.useState(0)
+  // The saved entries could not be read. Saving stays off until they are: a
+  // save replaces them all, and nobody has seen what that would remove.
+  const [loadError, setLoadError] = React.useState<string | null>(null)
 
   React.useEffect(() => {
     const controller = new AbortController()
     fetchHotelKnowledge(hotelId, { signal: controller.signal })
       .then(setExisting)
       .catch((e) => {
-        if (isAbortError(e)) return
-        setExisting([])
+        if (!isAbortError(e)) setLoadError(describeApiError(e))
       })
     return () => controller.abort()
-  }, [hotelId])
+  }, [hotelId, loadAttempt])
 
   const research = async () => {
     if (!query.trim()) {
@@ -81,6 +87,7 @@ export function KnowledgeStep({ ctx }: { ctx: StepContext }) {
     if (!draft) return
     setSaving(true)
     setError(null)
+    setConflict(false)
     try {
       // The serializer's Section type is structurally identical but not
       // exported; cast rather than duplicate the definition (same as the
@@ -88,15 +95,25 @@ export function KnowledgeStep({ ctx }: { ctx: StepContext }) {
       const entries = sectionsToEntries(
         draft as unknown as Parameters<typeof sectionsToEntries>[0],
       )
-      await replaceHotelKnowledge(hotelId, entries)
+      setExisting(await replaceHotelKnowledge(hotelId, entries, existing?.revision ?? null))
       await patchSetupProgress(hotelId, { step: "knowledge", status: "done" })
       await reload()
       goNext()
     } catch (e) {
+      setConflict(e instanceof ApiError && e.status === 409)
       setError(describeApiError(e))
     } finally {
       setSaving(false)
     }
+  }
+
+  // The draft stays; only the saved entries it would replace are read again.
+  const reloadSaved = () => {
+    setConflict(false)
+    setError(null)
+    setLoadError(null)
+    setExisting(null)
+    setLoadAttempt((n) => n + 1)
   }
 
   const mark = async (status: "done" | "skipped") => {
@@ -154,13 +171,36 @@ export function KnowledgeStep({ ctx }: { ctx: StepContext }) {
                 </li>
               ))}
             </ul>
-            {existing && existing.length > 0 ? (
+            {existing && existing.entries.length > 0 ? (
               <Notice tone="warn">
-                This hotel already has {existing.length} saved knowledge{" "}
-                {existing.length === 1 ? "entry" : "entries"}. Saving replaces them.
+                This hotel already has {existing.entries.length} saved knowledge{" "}
+                {existing.entries.length === 1 ? "entry" : "entries"}. Saving replaces them.
               </Notice>
             ) : null}
-            <Button type="button" onClick={saveDraft} disabled={saving}>
+            {conflict ? (
+              <Notice tone="warn">
+                Someone else saved this knowledge base after you opened this step. Your draft
+                is still here.{" "}
+                <button type="button" className="underline" onClick={reloadSaved}>
+                  Reload the saved version
+                </button>{" "}
+                to see what saving would replace.
+              </Notice>
+            ) : null}
+            {loadError ? (
+              <Notice tone="warn">
+                Could not check what this hotel&apos;s knowledge base already holds, so saving is
+                off: it would replace anything there. {loadError}{" "}
+                <button type="button" className="underline" onClick={reloadSaved}>
+                  Try again
+                </button>
+              </Notice>
+            ) : null}
+            <Button
+              type="button"
+              onClick={saveDraft}
+              disabled={saving || conflict || existing === null}
+            >
               {saving ? "Saving…" : "Save to knowledge base"}
             </Button>
           </div>

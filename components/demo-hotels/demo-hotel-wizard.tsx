@@ -11,6 +11,7 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
+import { describeApiError, isAbortError } from "@/lib/api-error"
 import {
   AlertTriangle,
   Check,
@@ -134,55 +135,12 @@ const AUTO_FILL_HOLD_MESSAGES = [
   "Finalizing the spec…",
 ]
 
-function isAbortError(e: unknown): boolean {
-  return e instanceof DOMException && e.name === "AbortError"
-}
-
-// FastAPI 422s return `detail` as an array of Pydantic {loc, msg} objects;
-// hand-rolled 4xx/5xx responses (409, 429, 502, 504) return a plain string.
-// Render either as readable text instead of a raw JSON dump.
-function extractDetail(e: ApiError): string | null {
-  const body = e.body as { detail?: unknown } | undefined
-  const detail = body?.detail
-  if (typeof detail === "string") return detail
-  if (Array.isArray(detail)) {
-    const msgs = detail
-      .map((d) => {
-        if (!d || typeof d !== "object") return null
-        const obj = d as { msg?: unknown; loc?: unknown }
-        const msg = typeof obj.msg === "string" ? obj.msg : null
-        const loc = Array.isArray(obj.loc) ? obj.loc.join(".") : null
-        if (msg && loc) return `${loc}: ${msg}`
-        return msg
-      })
-      .filter((s): s is string => Boolean(s))
-    if (msgs.length > 0) return msgs.join("; ")
-  }
-  if (detail !== undefined) {
-    try {
-      return JSON.stringify(detail)
-    } catch {
-      return null
-    }
-  }
-  return null
-}
-
-function formatApiError(e: unknown): string {
-  if (e instanceof ApiError) {
-    return extractDetail(e) ?? `${e.status} ${e.message}`
-  }
-  return e instanceof Error ? e.message : String(e)
-}
-
+// Local wrapper: a 429 here comes from the research model, not from our API.
 function formatAutoFillError(e: unknown): string {
-  if (e instanceof ApiError) {
-    if (e.status === 429) {
-      return "Anthropic rate limit hit. Wait a minute and try again."
-    }
-    return extractDetail(e) ?? `${e.status} ${e.message}`
+  if (e instanceof ApiError && e.status === 429) {
+    return "Anthropic rate limit hit. Wait a minute and try again."
   }
-  return e instanceof Error ? e.message : String(e)
+  return describeApiError(e)
 }
 
 export function DemoHotelWizard({ onCreated }: { onCreated: () => void }) {
@@ -260,7 +218,7 @@ export function DemoHotelWizard({ onCreated }: { onCreated: () => void }) {
         setTemplate(t)
       } catch (e) {
         if (isAbortError(e)) return
-        setTemplateError(formatApiError(e))
+        setTemplateError(describeApiError(e))
       } finally {
         setTemplateLoading(false)
       }
@@ -305,7 +263,7 @@ export function DemoHotelWizard({ onCreated }: { onCreated: () => void }) {
     } catch (e) {
       if (isAbortError(e)) return
       setDryRunResult(null)
-      setValidationError(formatApiError(e))
+      setValidationError(describeApiError(e))
     } finally {
       setValidating(false)
     }
@@ -431,7 +389,7 @@ export function DemoHotelWizard({ onCreated }: { onCreated: () => void }) {
         setSpec(draft.spec)
         setWarnings(draft.warnings)
         setDryRunResult(null)
-        setValidationError(formatApiError(e))
+        setValidationError(describeApiError(e))
         setCreateResult(null)
         setPhase("review")
       }
@@ -479,7 +437,7 @@ export function DemoHotelWizard({ onCreated }: { onCreated: () => void }) {
       const result = await createDemoHotel(candidate, { dryRun: true })
       enterReview(candidate, [], result)
     } catch (e) {
-      setParseError(formatApiError(e))
+      setParseError(describeApiError(e))
     } finally {
       setParsing(false)
     }
@@ -525,7 +483,7 @@ export function DemoHotelWizard({ onCreated }: { onCreated: () => void }) {
       void loadMockHotelIds()
       setPhase("done")
     } catch (e) {
-      toast.error(formatApiError(e))
+      toast.error(describeApiError(e))
     } finally {
       setCreating(false)
     }
@@ -541,7 +499,7 @@ export function DemoHotelWizard({ onCreated }: { onCreated: () => void }) {
         prev ? { ...prev, room_mapping_refreshed: true } : prev,
       )
     } catch (e) {
-      toast.error(formatApiError(e))
+      toast.error(describeApiError(e))
     } finally {
       setRetryingRefresh(false)
     }

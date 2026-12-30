@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useEffect, useRef, useState } from "react"
+import { Suspense, useRef, useState } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import useSWR from "swr"
@@ -23,7 +23,10 @@ import { useHotel, type HotelListItem } from "@/lib/hotel-context"
 import { useCurrentUser } from "@/lib/current-user-context"
 type Selection = { id: string; hotelId: string }
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
-import { confirmDiscardUnsaved, registerUnsavedGuard } from "@/lib/unsaved-guard"
+import { useScopedSWR } from "@/hooks/use-scoped-swr"
+import { confirmDiscardUnsaved } from "@/lib/unsaved-guard"
+import { inquiryEmailProblem } from "@/lib/provider-delivery"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import { ApiError, deleteSalesInquiry, fetchSalesAssignees, fetchSalesDepartmentOptions, formatHeadcount, guestRoomsLabel, fetchSalesInquiries, fetchSalesInquiry, updateSalesInquiry, type SalesFollowUpStatus, type SalesInquiryItem, type SalesInquiryPatch } from "@/lib/api"
 import { EVENT_CATEGORY_LABELS, INQUIRY_KIND_LABELS } from "@/lib/sales-inquiry-labels"
 
@@ -96,15 +99,21 @@ function dates(row: SalesInquiryItem) {
 // a delivery that gave up or an email that was never composed is the same
 // action: work the inquiry from here. The reason is in the detail panel.
 type EmailView = "emailed" | "sending" | "not_sent"
-const EMAIL_VIEW_STATUSES: Record<EmailView, SalesInquiryItem["email_status"][]> = {
-  emailed: ["sent"],
-  sending: ["sending", "failed"],
-  not_sent: ["not_sent", "gave_up"],
+// What each email filter asks the API for. An email that was sent and then
+// bounced or was marked as spam has its own choice and is not "Emailed", as on
+// its badge.
+type EmailFilter = EmailView | "problem"
+const EMAIL_FILTER_QUERY: Record<EmailFilter, { email_status: SalesInquiryItem["email_status"][]; email_delivery?: "ok" | "problem" }> = {
+  emailed: { email_status: ["sent"], email_delivery: "ok" },
+  sending: { email_status: ["sending", "failed"] },
+  not_sent: { email_status: ["not_sent", "gave_up"] },
+  problem: { email_status: ["sent"], email_delivery: "problem" },
 }
 function emailView(status: SalesInquiryItem["email_status"]): EmailView {
   return status === "sent" ? "emailed" : status === "not_sent" || status === "gave_up" ? "not_sent" : "sending"
 }
 const EMAIL_VIEW_LABEL: Record<EmailView, string> = { emailed: "Emailed", sending: "Sending", not_sent: "Email not sent" }
+const EMAIL_FILTER_LABEL: Record<EmailFilter, string> = { ...EMAIL_VIEW_LABEL, problem: "Bounced or marked as spam" }
 
 // Filters. Search, received date, response status and salesperson are what a
 // sales team triages by every day, so they stay on screen. The rest are added
@@ -148,17 +157,19 @@ const pillTone: Record<EmailView, string> = {
   not_sent: "border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-200",
   sending: "border-border bg-muted text-muted-foreground",
 }
-// Why an inquiry has no email, shown as a banner at the top of its panel.
-function notSentReason(row: Pick<SalesInquiryItem, "email_status">): string | null {
+type EmailState = Pick<SalesInquiryItem, "email_status" | "sent_to" | "sent_cc" | "provider_delivery_status" | "provider_delivery_error">
+// Why an inquiry's email did not reach the team, shown as a banner at the top of its panel.
+function notSentReason(row: EmailState): string | null {
   if (row.email_status === "not_sent") return "No email was sent. Follow up on this inquiry from here."
   if (row.email_status === "gave_up") return "The email to your sales team could not be delivered after repeated attempts. Check the recipient email address in Agent Configuration → Sales, and follow up from here."
-  return null
+  return inquiryEmailProblem(row)?.reason ?? null
 }
-function EmailBadge({ row }: { row: Pick<SalesInquiryItem, "email_status"> }) {
-  const view = emailView(row.email_status)
-  return <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium ${pillTone[view]}`}>
+function EmailBadge({ row }: { row: EmailState }) {
+  const problem = inquiryEmailProblem(row)
+  const view = problem ? "not_sent" : emailView(row.email_status)
+  return <span title={problem && row.provider_delivery_error ? `Provider code ${row.provider_delivery_error}` : undefined} className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium ${pillTone[view]}`}>
     {view === "not_sent" ? <AlertTriangle className="size-3.5" /> : view === "emailed" ? <CheckCircle2 className="size-3.5" /> : <Mail className="size-3.5" />}
-    {EMAIL_VIEW_LABEL[view]}
+    {problem?.label ?? EMAIL_VIEW_LABEL[view]}
   </span>
 }
 function StatusSelect({ row, disabled, onChange }: { row: SalesInquiryItem; disabled: boolean; onChange: (status: SalesFollowUpStatus) => void }) {
@@ -240,13 +251,16 @@ function Workspace({ hotels, portfolio, setHotelId, initialInquiry, initialCall 
   const q = useDebouncedValue(search, 300)
   const invalidDates = !!(dateFrom && dateTo && dateFrom > dateTo)
   const invalidEventDates = !!(eventFrom && eventTo && eventFrom > eventTo)
-  const filters = { q, event_category: category || undefined, inquiry_kind: kind || undefined, status, assigned_rep: owner && owner !== "unassigned" ? owner : undefined, unassigned: owner === "unassigned", department_id: department || undefined, email_status: email ? EMAIL_VIEW_STATUSES[email as EmailView] : undefined, date_from: dateFrom, date_to: dateTo, event_from: eventFrom, event_to: eventTo, budget_value_gte: budgetMinimum, sort, call_id: callId, limit: PAGE_SIZE, offset: page * PAGE_SIZE }
-  const { data, error, isLoading, isValidating, mutate } = useSWR(invalidDates || invalidEventDates ? null : ["sales-inquiries", hotelIds.join(","), filters], () => fetchSalesInquiries(hotelIds, filters), { refreshInterval: 30000 })
+  const filters = { q, event_category: category || undefined, inquiry_kind: kind || undefined, status, assigned_rep: owner && owner !== "unassigned" ? owner : undefined, unassigned: owner === "unassigned", department_id: department || undefined, ...(email ? EMAIL_FILTER_QUERY[email as EmailFilter] : {}), date_from: dateFrom, date_to: dateTo, event_from: eventFrom, event_to: eventTo, budget_value_gte: budgetMinimum, sort, call_id: callId, limit: PAGE_SIZE, offset: page * PAGE_SIZE }
+  const { data, error, isLoading, isValidating, mutate } = useScopedSWR(hotelIds.join(","), invalidDates || invalidEventDates ? null : ["sales-inquiries", hotelIds.join(","), filters], () => fetchSalesInquiries(hotelIds, filters), { refreshInterval: 30000 })
   const staff = useSWR<Rosters>(["sales-assignees", hotelIds.join(",")], async () => Object.fromEntries(await Promise.all(hotelIds.map(async id => [id, await fetchSalesAssignees(id)] as const))))
   const linkedRow = !dismissed && callId ? data?.items[0] : undefined
   const current: Selection | null = selected || (linkedRow ? { id: linkedRow.id, hotelId: linkedRow.hotel_id } : null)
   const selectedId = current?.id ?? null
   const detail = useSWR(current ? ["sales-inquiry", current.hotelId, current.id] : null, () => fetchSalesInquiry(current!.hotelId, current!.id), { refreshInterval: 30000 })
+  // The panel, the delete button and its confirmation all use the selected
+  // inquiry's own record, never one left over from another selection.
+  const loaded = detail.data && detail.data.id === selectedId ? detail.data : undefined
   const reps = mergeRosters(staff.data, hotelIds)
   // Current departments plus any its inquiries were routed to before being
   // deleted. Only worth a filter once there is more than one.
@@ -273,12 +287,12 @@ function Workspace({ hotels, portfolio, setHotelId, initialInquiry, initialCall 
     } finally { saving.current = false; setBusy(null) }
   }
   async function confirmDelete() {
-    const target = current
+    const target = loaded
     setConfirmingDelete(false)
     if (!target) return
     setDeleting(true)
     try {
-      await deleteSalesInquiry(target.hotelId, target.id)
+      await deleteSalesInquiry(target.hotel_id, target.id)
       // Close without the unsaved-notes prompt: the notes went with the inquiry.
       setSelected(null)
       setDismissed(true)
@@ -305,7 +319,7 @@ function Workspace({ hotels, portfolio, setHotelId, initialInquiry, initialCall 
     category: toOptions(EVENT_CATEGORY_LABELS),
     // Only worth filtering once there is more than one department.
     ...((departments.data?.length ?? 0) > 1 ? { department: departments.data!.map(o => ({ value: o.id, label: departmentLabel(o) })) } : {}),
-    email: toOptions(EMAIL_VIEW_LABEL),
+    email: toOptions(EMAIL_FILTER_LABEL),
   }
   const available = (Object.keys(FILTER_LABELS) as FilterKey[]).filter(key => key === "event" || key === "budget" || choiceOptions[key])
   function tagValue(key: FilterKey, values: FilterValues = applied): string | null {
@@ -439,12 +453,12 @@ function Workspace({ hotels, portfolio, setHotelId, initialInquiry, initialCall 
           <div className="flex items-center gap-3">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-insights/10 text-brand-insights"><Inbox className="size-4" /></span>
             <div><DialogTitle className="text-base tracking-tight">Sales inquiry</DialogTitle><DialogDescription className="mt-0.5 text-xs">Guest details &amp; follow-up</DialogDescription></div>
-            {isPlatformAdmin && <button type="button" aria-label="Delete inquiry" title="Delete inquiry" disabled={deleting || !detail.data} onClick={() => setConfirmingDelete(true)} className="absolute right-14 top-5 flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50">{deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}</button>}
+            {isPlatformAdmin && <button type="button" aria-label="Delete inquiry" title="Delete inquiry" disabled={deleting || !loaded} onClick={() => setConfirmingDelete(true)} className="absolute right-14 top-5 flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50">{deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}</button>}
             <DialogClose asChild><button aria-label="Close inquiry" className="absolute right-4 top-5 flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"><X className="size-4" /></button></DialogClose>
           </div>
         </DialogHeader>
         <div className="min-h-0 overflow-y-auto overscroll-contain">
-          {detail.error && !detail.data ? <div role="alert" className="p-6">Could not load this inquiry. <button className="underline" onClick={() => void detail.mutate()}>Retry</button></div> : !detail.data ? <div className="p-6" role="status">Loading inquiry…</div> : <InquiryPanel onLeadDeliveryChanged={() => { void detail.mutate(); void mutate() }} key={detail.data.id} row={detail.data} timezone={tzOf(detail.data.hotel_id)} hotelName={portfolio ? nameOf(detail.data.hotel_id) : null} reps={staff.data?.[detail.data.hotel_id] ?? []} staffReady={!!staff.data} busy={!!busy} save={save} setHotelId={setHotelId} />}
+          {detail.error && !loaded ? <div role="alert" className="p-6">Could not load this inquiry. <button className="underline" onClick={() => void detail.mutate()}>Retry</button></div> : !loaded ? <div className="p-6" role="status">Loading inquiry…</div> : <InquiryPanel onLeadDeliveryChanged={() => { void detail.mutate(); void mutate() }} key={loaded.id} row={loaded} timezone={tzOf(loaded.hotel_id)} hotelName={portfolio ? nameOf(loaded.hotel_id) : null} reps={staff.data?.[loaded.hotel_id] ?? []} staffReady={!!staff.data} busy={!!busy} save={save} setHotelId={setHotelId} />}
         </div>
       </DialogContent>
     </Dialog>
@@ -453,7 +467,7 @@ function Workspace({ hotels, portfolio, setHotelId, initialInquiry, initialCall 
         <AlertDialogHeader>
           <AlertDialogTitle>Delete this inquiry?</AlertDialogTitle>
           <AlertDialogDescription>
-            This permanently deletes the sales inquiry{detail.data?.caller_name ? <> from <span className="font-medium text-foreground">{detail.data.caller_name}</span></> : null}, including its follow-up history and notes. The call recording and transcript stay in the call log. This cannot be undone.
+            This permanently deletes the sales inquiry{loaded?.caller_name ? <> from <span className="font-medium text-foreground">{loaded.caller_name}</span></> : null}, including its follow-up history and notes. The call recording and transcript stay in the call log. This cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -503,13 +517,7 @@ function InquiryPanel({ row, timezone, hotelName, reps, staffReady, busy, save, 
   // An erased inquiry is read-only: the server refuses every PATCH (409), so
   // the controls are disabled rather than letting a save bounce.
   const locked = busy || row.erased
-  useEffect(() => {
-    if (!note.trim()) return
-    const unregister = registerUnsavedGuard(() => "Discard your unsaved follow-up note?")
-    const beforeUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = "" }
-    window.addEventListener("beforeunload", beforeUnload)
-    return () => { unregister(); window.removeEventListener("beforeunload", beforeUnload) }
-  }, [note])
+  useUnsavedGuards(note.trim() !== "", "Discard your unsaved follow-up note?")
   const initials = (row.caller_name || "Guest").trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase()
   const existing = isExisting(row)
   const category = row.event_category ? EVENT_CATEGORY_LABELS[row.event_category] : row.event_category_status === "failed" ? "Could not be categorized" : "Categorizing…"

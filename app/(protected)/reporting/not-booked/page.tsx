@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
-import useSWR from "swr"
 import { AlertTriangle, ChevronLeft, Loader2, TrendingDown, TrendingUp } from "lucide-react"
 
 import { DateRangeFilter } from "@/components/date-range-filter"
@@ -10,8 +9,8 @@ import { RefreshButton } from "@/components/refresh-button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Sidebar } from "@/components/sidebar"
+import { describeApiError } from "@/lib/api-error"
 import {
-  ApiError,
   type NotBookedBreakdownResponse,
   type NotBookedSeasonalityRow,
   fetchNotBookedBreakdown,
@@ -20,6 +19,7 @@ import {
 import { dateRangeError, rangeForLastMonths, rangeForTimespan } from "@/lib/date-range"
 import { useHotel } from "@/lib/hotel-context"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
+import { useScopedSWR } from "@/hooks/use-scoped-swr"
 
 // Presentation-only: the category names + counts come from the backend taxonomy;
 // the UI keeps just the color mapping keyed on the stable category name.
@@ -103,7 +103,8 @@ export default function NotBookedReportingPage() {
     isLoading: breakdownLoading,
     error: breakdownErrorRaw,
     mutate: refreshBreakdown,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     hotelId && !debouncedRangeError
       ? (["not-booked-breakdown", hotelId, range.start, range.end] as const)
       : null,
@@ -112,7 +113,7 @@ export default function NotBookedReportingPage() {
   const breakdown: LoadState<NotBookedBreakdownResponse> = {
     loading: breakdownLoading,
     data: breakdownData ?? null,
-    error: breakdownErrorRaw ? describeError(breakdownErrorRaw) : null,
+    error: breakdownErrorRaw ? describeApiError(breakdownErrorRaw) : null,
   }
 
   const {
@@ -120,7 +121,8 @@ export default function NotBookedReportingPage() {
     isLoading: seasonalityLoading,
     error: seasonalityErrorRaw,
     mutate: refreshSeasonality,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     hotelId ? (["not-booked-seasonality", hotelId, months.start, months.end] as const) : null,
     ([, hid, start, end]) =>
       fetchNotBookedSeasonality({ hotel_id: hid, start_month: start, end_month: end }),
@@ -128,7 +130,7 @@ export default function NotBookedReportingPage() {
   const seasonality: LoadState<NotBookedSeasonalityRow[]> = {
     loading: seasonalityLoading,
     data: seasonalityData ?? null,
-    error: seasonalityErrorRaw ? describeError(seasonalityErrorRaw) : null,
+    error: seasonalityErrorRaw ? describeApiError(seasonalityErrorRaw) : null,
   }
 
   const [refreshing, setRefreshing] = useState(false)
@@ -576,13 +578,4 @@ function shortMonth(value: string): string {
 function formatPercent(value: number | undefined | null): string {
   if (value === undefined || value === null) return "--"
   return Number.isInteger(value) ? `${value}%` : `${value.toFixed(1)}%`
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = (error.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    return error.message
-  }
-  return error instanceof Error ? error.message : String(error)
 }

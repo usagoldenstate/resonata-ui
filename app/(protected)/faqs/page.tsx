@@ -29,10 +29,12 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Sidebar } from "@/components/sidebar"
-import { ApiError, type FaqResponse, fetchFaqOccurrences, fetchFaqs } from "@/lib/api"
+import { describeApiError } from "@/lib/api-error"
+import { type FaqResponse, fetchFaqOccurrences, fetchFaqs } from "@/lib/api"
 import { dateRangeError, rangeForTimespan } from "@/lib/date-range"
 import { useHotel } from "@/lib/hotel-context"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
+import { useScopedSWR } from "@/hooks/use-scoped-swr"
 
 // Matches the backend's cap for explicit ranges (api/reporting.py) so a
 // too-wide custom range is rejected client-side before it ever hits the
@@ -149,7 +151,8 @@ export default function FAQsPage() {
     isLoading: faqsLoading,
     error: faqsErrorRaw,
     mutate: refreshFaqs,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     hotelId && !debouncedRangeError
       ? (["faqs", hotelId, range.start, range.end] as const)
       : null,
@@ -158,7 +161,7 @@ export default function FAQsPage() {
   const faqs: LoadState<FaqResponse> = {
     loading: faqsLoading,
     data: faqsData ?? null,
-    error: faqsErrorRaw ? describeError(faqsErrorRaw) : null,
+    error: faqsErrorRaw ? describeApiError(faqsErrorRaw) : null,
   }
 
   const [refreshing, setRefreshing] = useState(false)
@@ -755,7 +758,7 @@ function VariantOccurrences({
   )
 
   if (error) {
-    return <p className="mt-2 pl-4 text-xs text-destructive">{describeError(error)}</p>
+    return <p className="mt-2 pl-4 text-xs text-destructive">{describeApiError(error)}</p>
   }
   if (!data) {
     return (
@@ -843,13 +846,4 @@ function formatOccurrenceDate(iso: string): string {
 function formatPercent(value: number | undefined | null): string {
   if (value === undefined || value === null) return "--"
   return Number.isInteger(value) ? `${value}%` : `${value.toFixed(1)}%`
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = (error.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    return error.message
-  }
-  return error instanceof Error ? error.message : String(error)
 }

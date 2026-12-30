@@ -7,6 +7,9 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
+import { draftKey } from "@/lib/drafts"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
+import { describeApiError } from "@/lib/api-error"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,22 +21,12 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import {
-  ApiError,
   disableStaynTouchCancellation,
   fetchStaynTouchCancellationSetup,
   saveStaynTouchCancellationSetup,
   type StaynTouchCancellationCatalogItem,
   type StaynTouchCancellationSetup,
 } from "@/lib/api"
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError && error.body && typeof error.body === "object") {
-    const detail = (error.body as { detail?: unknown }).detail
-    if (Array.isArray(detail)) return detail.map(String).join("; ")
-    if (typeof detail === "string") return detail
-  }
-  return error instanceof Error ? error.message : String(error)
-}
 
 export function StaynTouchCancellationCard({ hotelId }: { hotelId: string }) {
   const [setup, setSetup] = useState<StaynTouchCancellationSetup | null>(null)
@@ -43,11 +36,15 @@ export function StaynTouchCancellationCard({ hotelId }: { hotelId: string }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmDisable, setConfirmDisable] = useState(false)
+  const [savedDraft, setSavedDraft] = useState("")
 
   const applySetup = useCallback((next: StaynTouchCancellationSetup) => {
     setSetup(next)
-    setOrigins(new Set((next.saved?.allowed_origins ?? []).map((ref) => ref.id)))
-    setSources(new Set((next.saved?.allowed_sources ?? []).map((ref) => ref.id)))
+    const origins = new Set((next.saved?.allowed_origins ?? []).map((ref) => ref.id))
+    const sources = new Set((next.saved?.allowed_sources ?? []).map((ref) => ref.id))
+    setOrigins(origins)
+    setSources(sources)
+    setSavedDraft(draftKey([origins, sources]))
     setError(null)
   }, [])
 
@@ -56,7 +53,7 @@ export function StaynTouchCancellationCard({ hotelId }: { hotelId: string }) {
     try {
       applySetup(await fetchStaynTouchCancellationSetup(hotelId))
     } catch (cause) {
-      setError(errorText(cause))
+      setError(describeApiError(cause))
     } finally {
       setLoading(false)
     }
@@ -90,6 +87,9 @@ export function StaynTouchCancellationCard({ hotelId }: { hotelId: string }) {
     })
   }
 
+  const dirty = setup !== null && draftKey([origins, sources]) !== savedDraft
+  useUnsavedGuards(dirty, "You have unsaved cancellation setup changes. Leave anyway?")
+
   const save = async () => {
     if (!readyToSave) return
     setSaving(true)
@@ -101,7 +101,7 @@ export function StaynTouchCancellationCard({ hotelId }: { hotelId: string }) {
       applySetup(next)
       toast.success("StayNTouch cancellation setup validated and saved.")
     } catch (cause) {
-      const message = errorText(cause)
+      const message = describeApiError(cause)
       setError(message)
       toast.error(message)
     } finally {
@@ -116,7 +116,7 @@ export function StaynTouchCancellationCard({ hotelId }: { hotelId: string }) {
       await load()
       toast.success("Self-service cancellation disabled.")
     } catch (cause) {
-      toast.error(errorText(cause))
+      toast.error(describeApiError(cause))
     } finally {
       setSaving(false)
       setConfirmDisable(false)

@@ -1,21 +1,21 @@
 "use client"
 
-import { Suspense, useState, useEffect, useRef, useMemo } from "react"
+import { Suspense, useState, useEffect, useMemo } from "react"
 import { useSearchParams } from "next/navigation"
 import { Save, Check, AlertCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Sidebar } from "@/components/sidebar"
-import { api, ApiError } from "@/lib/api"
-import { useHotel } from "@/lib/hotel-context"
+import { describeApiError } from "@/lib/api-error"
+import { ApiError, fetchHotelKnowledge, replaceHotelKnowledge } from "@/lib/api"
+import { useHotel, type HotelListItem } from "@/lib/hotel-context"
 import { useCurrentUser } from "@/lib/current-user-context"
 import { KnowledgeTransferButtons } from "@/components/knowledge-base/knowledge-transfer-buttons"
 import { HotelLoadError, NoHotelAccess } from "@/components/hotel-access-state"
-import { registerUnsavedGuard } from "@/lib/unsaved-guard"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import {
   entriesToSections,
   sectionsToEntries,
-  type KnowledgeEntry,
 } from "@/lib/knowledge-serialize"
 import {
   preserveEdits,
@@ -44,6 +44,42 @@ export default function KnowledgeBasePage() {
 function KnowledgeBasePageInner() {
   const { hotelId, hotels, loading: hotelLoading, accessState, refresh } =
     useHotel()
+  const hotel = hotels.find((h) => h.hotel_id === hotelId)
+
+  if (hotelLoading) {
+    return (
+      <div className="flex min-h-screen bg-background">
+        <Sidebar />
+        <div className="app-content flex-1 flex items-center justify-center text-sm text-muted-foreground">
+          Loading hotels…
+        </div>
+      </div>
+    )
+  }
+
+  if (!hotelId) {
+    return (
+      <div className="flex min-h-screen bg-background">
+        <Sidebar />
+        {accessState === "error" ? (
+          <HotelLoadError onRetry={refresh} />
+        ) : (
+          <NoHotelAccess />
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex min-h-screen bg-background">
+      <Sidebar />
+      {/* A fresh editor per hotel: a late save or load for one can't reach another. */}
+      <KnowledgeBaseEditor key={hotelId} hotelId={hotelId} hotel={hotel} />
+    </div>
+  )
+}
+
+function KnowledgeBaseEditor({ hotelId, hotel }: { hotelId: string; hotel?: HotelListItem }) {
   // `?section=<id>` opens that editor section (KB Suggestions links here).
   const focusSectionId = useSearchParams().get("section")
   const { isPlatformAdmin } = useCurrentUser()
@@ -60,6 +96,11 @@ function KnowledgeBasePageInner() {
   // to detect unsaved edits. Null while loading or before first successful load
   // so the dirty indicator doesn't flash during hotel switches.
   const [savedEntriesJson, setSavedEntriesJson] = useState<string | null>(null)
+  // The stored version that baseline is. Sent with a save, so that one made from
+  // an older copy is refused.
+  const [revision, setRevision] = useState<string | null>(null)
+  // Someone else saved first. Local edits stay until the user reloads.
+  const [conflict, setConflict] = useState(false)
   const currentEntriesJson = useMemo(
     () => JSON.stringify(sectionsToEntries(data.sections)),
     [data.sections],
@@ -67,22 +108,17 @@ function KnowledgeBasePageInner() {
   const kbDirty =
     savedEntriesJson !== null && currentEntriesJson !== savedEntriesJson
 
-  const hotel = hotels.find((h) => h.hotel_id === hotelId)
-
   // Load knowledge from backend whenever the selected hotel changes. The
   // fallback `defaultSections()` stays available when a hotel has never been
   // saved via the UI, so operators start with the full section template.
   useEffect(() => {
-    if (!hotelId) return
     let cancelled = false
     setLoadState("loading")
     setLoadError(null)
     setSavedEntriesJson(null)
     ;(async () => {
       try {
-        const entries = await api<KnowledgeEntry[]>(
-          `/api/v1/admin/hotels/${hotelId}/knowledge`,
-        )
+        const { entries, revision } = await fetchHotelKnowledge(hotelId)
         if (cancelled) return
         // The serializer uses structurally-identical but nominally-distinct
         // Section types; cast rather than duplicate the definitions.
@@ -98,16 +134,11 @@ function KnowledgeBasePageInner() {
           updatedAt: new Date(),
         }))
         setSavedEntriesJson(JSON.stringify(sectionsToEntries(hydrated)))
+        setRevision(revision)
         setLoadState("ready")
       } catch (e) {
         if (cancelled) return
-        setLoadError(
-          e instanceof ApiError
-            ? `${e.status} ${e.message}`
-            : e instanceof Error
-              ? e.message
-              : String(e),
-        )
+        setLoadError(describeApiError(e))
         setLoadState("error")
       }
     })()
@@ -116,32 +147,7 @@ function KnowledgeBasePageInner() {
     }
   }, [hotelId, hotel?.display_name, reloadNonce])
 
-  // Refresh/tab-close guard. Fires the browser's native "Leave site?" prompt
-  // when the KB has unsaved edits.
-  useEffect(() => {
-    if (!kbDirty) return
-    const handler = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = ""
-    }
-    window.addEventListener("beforeunload", handler)
-    return () => window.removeEventListener("beforeunload", handler)
-  }, [kbDirty])
-
-  // In-app navigation guard. Sidebar links and the hotel selector check this
-  // via lib/unsaved-guard before changing route/hotel. Ref keeps the registered
-  // closure stable so we don't re-register on every dirty toggle.
-  const kbDirtyRef = useRef(kbDirty)
-  useEffect(() => {
-    kbDirtyRef.current = kbDirty
-  }, [kbDirty])
-  useEffect(() => {
-    return registerUnsavedGuard(() =>
-      kbDirtyRef.current
-        ? "You have unsaved Knowledge Base changes. Leave anyway?"
-        : null,
-    )
-  }, [])
+  useUnsavedGuards(kbDirty, "You have unsaved Knowledge Base changes. Leave anyway?")
 
   // Run an LLM-powered research call for the given URL/property name and
   // splice the result into `data`. Manual edits on existing fields are
@@ -151,9 +157,6 @@ function KnowledgeBasePageInner() {
     query: string,
     signal?: AbortSignal,
   ) => {
-    if (!hotelId) {
-      throw new Error("No hotel selected")
-    }
     const fresh = await researchProperty(
       hotelId,
       query,
@@ -199,15 +202,17 @@ function KnowledgeBasePageInner() {
   }
 
   const handleSave = async () => {
-    if (!hotelId) return
     setSaveState("saving")
     setSaveError(null)
+    setConflict(false)
     try {
       const entries = sectionsToEntries(data.sections)
-      const saved = await api<KnowledgeEntry[]>(`/api/v1/admin/hotels/${hotelId}/knowledge`, {
-        method: "PUT",
-        body: { entries },
-      })
+      const { entries: saved, revision: next } = await replaceHotelKnowledge(
+        hotelId,
+        entries,
+        revision,
+      )
+      setRevision(next)
       const stamped = new Map(saved.map(e => [e.topic, e.structured_content as Section]))
       const sections = data.sections.map(s => stamped.get(s.id) ?? s)
       setSavedEntriesJson(JSON.stringify(sectionsToEntries(sections)))
@@ -218,41 +223,21 @@ function KnowledgeBasePageInner() {
       // saves can show the indicator again.
       setTimeout(() => setSaveState((s) => (s === "saved" ? "idle" : s)), 3000)
     } catch (e) {
+      setConflict(e instanceof ApiError && e.status === 409)
       setSaveError(
         e instanceof ApiError && e.status === 413
           ? "The server rejected the size of this knowledge base. Your edits are still here. Shorten long entries and save again."
-          : e instanceof ApiError
-          ? `${e.status} ${e.message}`
-          : e instanceof Error
-            ? e.message
-            : String(e),
+          : describeApiError(e),
       )
       setSaveState("error")
     }
   }
 
-  if (hotelLoading) {
-    return (
-      <div className="flex min-h-screen bg-background">
-        <Sidebar />
-        <div className="app-content flex-1 flex items-center justify-center text-sm text-muted-foreground">
-          Loading hotels…
-        </div>
-      </div>
-    )
-  }
-
-  if (!hotelId) {
-    return (
-      <div className="flex min-h-screen bg-background">
-        <Sidebar />
-        {accessState === "error" ? (
-          <HotelLoadError onRetry={refresh} />
-        ) : (
-          <NoHotelAccess />
-        )}
-      </div>
-    )
+  const reloadSaved = () => {
+    setSaveState("idle")
+    setSaveError(null)
+    setConflict(false)
+    setReloadNonce((n) => n + 1)
   }
 
   const topSaveDisabled = saveState === "saving" || loadState !== "ready"
@@ -260,8 +245,6 @@ function KnowledgeBasePageInner() {
     kbDirty && saveState !== "saving" && saveState !== "saved"
 
   return (
-    <div className="flex min-h-screen bg-background">
-      <Sidebar />
       <div className="app-content flex-1 flex flex-col overflow-hidden">
         {/* Header */}
         <div className="app-page-header bg-background border-b border-border px-6 py-6 flex flex-wrap gap-4 items-center justify-between shrink-0">
@@ -323,6 +306,11 @@ function KnowledgeBasePageInner() {
                 {saveError}
               </p>
             )}
+            {saveState === "error" && conflict && (
+              <Button variant="outline" size="sm" onClick={reloadSaved}>
+                Reload and discard my edits
+              </Button>
+            )}
           </div>
         </div>
 
@@ -337,6 +325,5 @@ function KnowledgeBasePageInner() {
           />
         </div>
       </div>
-    </div>
   )
 }

@@ -11,7 +11,8 @@ import { Sidebar } from "@/components/sidebar"
 import { Card, CardContent } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
-import { ApiError, type InformationalSummary, fetchInformationalSummary } from "@/lib/api"
+import { describeApiError } from "@/lib/api-error"
+import { type InformationalSummary, fetchInformationalSummary } from "@/lib/api"
 import { type DateRange, dateRangeError, rangeForLastDays, rangeForTimespan } from "@/lib/date-range"
 import { useHotel } from "@/lib/hotel-context"
 import {
@@ -99,7 +100,7 @@ export function InformationalDashboard() {
         {error ? (
           <div className="mb-6 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
             <AlertTriangle className="mt-0.5 h-4 w-4" />
-            <span>{describeError(error)}</span>
+            <span>{describeApiError(error)}</span>
           </div>
         ) : null}
 
@@ -465,12 +466,4 @@ function formatDuration(seconds: number): string {
   const minutes = Math.round(seconds / 60)
   if (minutes < 60) return `${minutes} min`
   return `${Math.floor(minutes / 60).toLocaleString()} hr ${minutes % 60} min`
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = (error.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-  }
-  return error instanceof Error ? error.message : String(error)
 }

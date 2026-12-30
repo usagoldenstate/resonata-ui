@@ -1,8 +1,8 @@
 "use client"
 
 import { useState } from "react"
-import useSWR from "swr"
 import { AlertTriangle, Info, Loader2 } from "lucide-react"
+import { describeApiError } from "@/lib/api-error"
 import {
   Bar,
   BarChart,
@@ -23,7 +23,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import {
-  ApiError,
   type CallMetricsSummary,
   type NotBookedBreakdownResponse,
   type RevenueSummary,
@@ -32,6 +31,7 @@ import {
   fetchRevenueSummary,
 } from "@/lib/api"
 import { dateRangeError, rangeForLastDays, rangeForTimespan } from "@/lib/date-range"
+import { useScopedSWR } from "@/hooks/use-scoped-swr"
 import { useHotel } from "@/lib/hotel-context"
 
 type CallBasis = "bookable" | "total"
@@ -87,14 +87,15 @@ export default function RevenueReportingPage() {
     isLoading: summaryLoading,
     error: summaryErrorRaw,
     mutate: refreshSummaryData,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     sharedKey ? (["revenue-summary", ...sharedKey] as const) : null,
     ([, hid, s, e]) => fetchRevenueSummary({ hotel_id: hid, start_date: s, end_date: e, basis: "projected" }),
   )
   const summary: LoadState<RevenueSummary> = {
     loading: summaryLoading,
     data: summaryData ?? null,
-    error: summaryErrorRaw ? describeError(summaryErrorRaw) : null,
+    error: summaryErrorRaw ? describeApiError(summaryErrorRaw) : null,
   }
 
   // Powers the top-of-page funnel (Calls -> Links sent), which the revenue
@@ -104,7 +105,8 @@ export default function RevenueReportingPage() {
     isLoading: callsLoading,
     error: callsErrorRaw,
     mutate: refreshCallsData,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     sharedKey ? (["revenue-calls", ...sharedKey] as const) : null,
     ([, hid, s, e]) =>
       fetchCallMetricsSummary({ hotel_id: hid, start_date: s, end_date: e, min_duration_seconds: 0 }),
@@ -112,7 +114,7 @@ export default function RevenueReportingPage() {
   const calls: LoadState<CallMetricsSummary> = {
     loading: callsLoading,
     data: callsData ?? null,
-    error: callsErrorRaw ? describeError(callsErrorRaw) : null,
+    error: callsErrorRaw ? describeApiError(callsErrorRaw) : null,
   }
 
   // Supplies total_not_booked so bookable calls = links_sent + total_not_booked.
@@ -121,14 +123,15 @@ export default function RevenueReportingPage() {
     isLoading: notBookedLoading,
     error: notBookedErrorRaw,
     mutate: refreshNotBookedData,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     sharedKey ? (["revenue-not-booked", ...sharedKey] as const) : null,
     ([, hid, s, e]) => fetchNotBookedBreakdown({ hotel_id: hid, start_date: s, end_date: e }),
   )
   const notBooked: LoadState<NotBookedBreakdownResponse> = {
     loading: notBookedLoading,
     data: notBookedData ?? null,
-    error: notBookedErrorRaw ? describeError(notBookedErrorRaw) : null,
+    error: notBookedErrorRaw ? describeApiError(notBookedErrorRaw) : null,
   }
 
   const [refreshing, setRefreshing] = useState(false)
@@ -684,13 +687,4 @@ function formatDateTime(value: string): string {
     hour: "numeric",
     minute: "2-digit",
   })
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = (error.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    return error.message
-  }
-  return error instanceof Error ? error.message : String(error)
 }

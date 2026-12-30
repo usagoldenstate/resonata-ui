@@ -1,20 +1,12 @@
 "use client"
 
+import { ApiError, statusMessage } from "./api-error"
 import { checkKnowledgeWrite } from "./kb-limits"
 import { env } from "./env"
 import type { InformationalOutcome, ReasonCount } from "./informational-calls"
 import type { HotelLines } from "./product-lines"
 
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    public url: string,
-    message: string,
-    public body?: unknown,
-  ) {
-    super(message)
-  }
-}
+export { ApiError }
 
 type Options = {
   method?: "GET" | "POST" | "PUT" | "DELETE" | "PATCH"
@@ -25,16 +17,28 @@ type Options = {
   // (research/scrape, etc). AbortError surfaces as a thrown DOMException;
   // callers should catch and ignore rather than treating as failure.
   signal?: AbortSignal
+  // How long the server may take, body included. Set it only for work that is
+  // known to run for minutes.
+  timeoutMs?: number
 }
+
+// Live PMS catalogs can take a while, so the everyday limit is a generous one.
+const DEFAULT_TIMEOUT_MS = 2 * 60_000
+const DOWNLOAD_TIMEOUT_MS = 5 * 60_000
+// Research, auto-fill, document uploads and streams.
+export const LONG_TIMEOUT_MS = 15 * 60_000
 
 // A string[] is emitted as a repeated key (`?hotel_id=a&hotel_id=b`), which
 // is how the backend's multi-hotel scope dependency reads it.
 export type QueryValue = string | number | boolean | string[] | null | undefined
-type TokenGetter = () => Promise<string | null>
-type UnauthorizedHandler = () => Promise<void>
+type TokenGetter = (options?: { skipCache?: boolean }) => Promise<string | null>
+// `saving`: the refused request was not a plain read, so the user is waiting on it.
+type UnauthorizedHandler = (attempt: { saving: boolean }) => Promise<void>
 
 let clerkTokenGetter: TokenGetter | null = null
 let unauthorizedHandler: UnauthorizedHandler | null = null
+// Requests that fail together share one run of the handler.
+let endingSession: Promise<void> | null = null
 
 export function __setClerkTokenGetter(getter: TokenGetter) {
   clerkTokenGetter = getter
@@ -67,12 +71,41 @@ export function withQuery(path: string, params: Record<string, QueryValue>): str
   return query ? `${path}?${query}` : path
 }
 
-// Shared by api(), apiStream() and apiStreamForm(): base URL, auth, ngrok
-// header, and non-2xx -> ApiError (clearing the stored scope on a 401).
-async function send(
+function endSession(saving: boolean): Promise<void> {
+  endingSession ??= (unauthorizedHandler?.({ saving }) ?? Promise.resolve()).finally(() => {
+    endingSession = null
+  })
+  return endingSession
+}
+
+// A new token after a 401, or null when Clerk has no session any more. Throws
+// when Clerk can't be reached, which says nothing about the session.
+async function freshToken(): Promise<string | null> {
+  try {
+    return (await clerkTokenGetter?.({ skipCache: true })) ?? null
+  } catch (error) {
+    const offline =
+      error instanceof TypeError || (error as { code?: unknown } | null)?.code === "clerk_offline"
+    if (offline) throw error
+    return null
+  }
+}
+
+type RequestInitOptions = {
+  method: string
+  body?: BodyInit
+  json: boolean
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+// The one place that calls fetch(): base URL, auth, ngrok header, time limit,
+// and non-2xx -> ApiError. `read` consumes the response inside the time limit.
+async function request<T>(
   path: string,
-  init: { method: string; body?: BodyInit; json: boolean; signal?: AbortSignal },
-): Promise<Response> {
+  init: RequestInitOptions,
+  read: (res: Response) => T | Promise<T>,
+): Promise<T> {
   if (!env.apiUrl) {
     throw new ApiError(
       0,
@@ -81,56 +114,89 @@ async function send(
     )
   }
   const url = `${env.apiUrl.replace(/\/$/, "")}${path}`
-  const headers: Record<string, string> = {
-    "ngrok-skip-browser-warning": "true",
-  }
-  // FormData bodies set their own multipart Content-Type (with boundary).
-  if (init.json) headers["Content-Type"] = "application/json"
-  const token = await clerkTokenGetter?.()
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  if (init.signal?.aborted) cancel()
+  init.signal?.addEventListener("abort", cancel, { once: true })
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    cancel()
+  }, init.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+
+  const attempt = (token: string | null | undefined) => {
+    const headers: Record<string, string> = {
+      "ngrok-skip-browser-warning": "true",
+    }
+    // FormData bodies set their own multipart Content-Type (with boundary).
+    if (init.json) headers["Content-Type"] = "application/json"
+    if (token) headers.Authorization = `Bearer ${token}`
+    return fetch(url, {
+      method: init.method,
+      headers,
+      body: init.body,
+      signal: controller.signal,
+    })
   }
 
-  const res = await fetch(url, {
-    method: init.method,
-    headers,
-    body: init.body,
-    signal: init.signal,
-  })
-
-  if (!res.ok) {
-    if (res.status === 401 && unauthorizedHandler) {
-      if (typeof window !== "undefined") {
-        window.localStorage.removeItem("resonata.selected_hotel_id")
-        window.localStorage.removeItem("resonata.hotel_scope")
+  let stream = false
+  try {
+    let res = await attempt(await clerkTokenGetter?.())
+    if (res.status === 401 && clerkTokenGetter) {
+      // The token may just have expired: try once more with a new one. The
+      // backend checks it before running anything, so nothing happens twice.
+      const token = await freshToken()
+      if (token) res = await attempt(token)
+      if (res.status === 401) await endSession(init.method !== "GET")
+    }
+    if (!res.ok) {
+      let body: unknown = undefined
+      try {
+        body = await res.json()
+      } catch {
+        // non-JSON error body — keep going
       }
-      await unauthorizedHandler()
+      throw new ApiError(res.status, url, statusMessage(res.status), body)
     }
-    let body: unknown = undefined
-    try {
-      body = await res.json()
-    } catch {
-      // non-JSON error body — keep going
+    const result = await read(res)
+    stream = result instanceof Response
+    return result
+  } catch (error) {
+    if (timedOut) {
+      throw new ApiError(
+        0,
+        url,
+        "The server took too long to answer. It may still finish: reload the page to check before trying again.",
+      )
     }
-    throw new ApiError(res.status, url, `API ${res.status} for ${path}`, body)
+    throw error
+  } finally {
+    clearTimeout(timer)
+    // A stream is still being read, so its caller must stay able to cancel it.
+    if (!stream) init.signal?.removeEventListener("abort", cancel)
   }
-  return res
 }
 
 export async function api<T = unknown>(path: string, opts: Options = {}): Promise<T> {
+  return (await apiWithHeaders<T>(path, opts)).data
+}
+
+// api() for the few calls whose response headers matter.
+async function apiWithHeaders<T>(
+  path: string,
+  opts: Options = {},
+): Promise<{ data: T; headers: Headers }> {
   const method = opts.method ?? "GET"
   const body = opts.body !== undefined ? JSON.stringify(opts.body) : undefined
   if (body !== undefined) checkKnowledgeWrite(method, path, body)
-  const res = await send(path, {
-    method,
-    body,
-    json: true,
-    signal: opts.signal,
-  })
-  if (opts.parseJson === false) {
-    return undefined as T
-  }
-  return (await res.json()) as T
+  return request(
+    path,
+    { method, body, json: true, signal: opts.signal, timeoutMs: opts.timeoutMs },
+    async (res) => ({
+      data: opts.parseJson === false ? (undefined as T) : ((await res.json()) as T),
+      headers: res.headers,
+    }),
+  )
 }
 
 function streamable(res: Response): Response {
@@ -144,28 +210,40 @@ function streamable(res: Response): Response {
 // can read an SSE body incrementally (see lib/sse.ts). Same base URL, auth,
 // ngrok header, and non-2xx -> ApiError semantics as api(). Used by the
 // reporting insights chat (lib/reporting-chat.ts) — EventSource can't POST or
-// send an Authorization header, hence fetch + reader.
-export async function apiStream(
+// send an Authorization header, hence fetch + reader. The time limit covers the
+// wait for the stream to start, not the stream itself.
+export function apiStream(
   path: string,
   opts: { body: unknown; signal?: AbortSignal },
 ): Promise<Response> {
-  return streamable(
-    await send(path, {
+  return request(
+    path,
+    {
       method: "POST",
       body: JSON.stringify(opts.body),
       json: true,
       signal: opts.signal,
-    }),
+      timeoutMs: LONG_TIMEOUT_MS,
+    },
+    streamable,
   )
 }
 
 // apiStream() for a multipart upload (Knowledge Base "Add from document").
-export async function apiStreamForm(
+export function apiStreamForm(
   path: string,
   opts: { form: FormData; signal?: AbortSignal },
 ): Promise<Response> {
-  return streamable(
-    await send(path, { method: "POST", body: opts.form, json: false, signal: opts.signal }),
+  return request(
+    path,
+    {
+      method: "POST",
+      body: opts.form,
+      json: false,
+      signal: opts.signal,
+      timeoutMs: LONG_TIMEOUT_MS,
+    },
+    streamable,
   )
 }
 
@@ -374,6 +452,11 @@ export type CallListItem = {
   cancellation_outcome: CancellationOutcome | null
   cancellation_status: CancellationStatus | null
   cancellation_needs_verification: boolean
+  // The same three for changes to a reservation's dates or party. Optional
+  // here and below: a backend without them has nothing to report.
+  change_outcome?: ChangeOutcome | null
+  change_status?: ChangeStatus | null
+  change_needs_verification?: boolean
   // Set only when a `q` search matched the transcript: the excerpt around
   // the first spoken match. null for id/summary-only matches (speaker is
   // null when the match precedes any speaker label).
@@ -442,6 +525,45 @@ export type CancellationAttempt = {
   cancellation_number: string | null
   check_in: string | null
   check_out: string | null
+}
+
+// A call's reservation-change activity, the counterpart of the cancellation
+// types above (schemas/call_records.py).
+export type ChangeOutcome = "changed" | "attempted"
+export type ChangeStatus =
+  | "started"
+  | "not_found"
+  | "failed"
+  | "looked_up"
+  | "unavailable"
+  | "needs_staff"
+  | "quoted"
+  | "outcome_unknown"
+  | "changed"
+export type ChangeFilter = "changed" | "attempted" | "needs_verification" | "any"
+
+export type ReservationChangeStay = {
+  check_in: string | null
+  check_out: string | null
+  adults: number | null
+  children: number | null
+  // Decimal strings. The total with taxes is null when the PMS can't state it.
+  total_before_tax: string | null
+  total_with_taxes: string | null
+}
+
+// One change the caller asked for, oldest first. `new` is what the PMS stored
+// only when the status is "changed" and nothing needs checking; otherwise it is
+// what was asked for or quoted.
+export type ReservationChange = {
+  confirmation_number: string | null
+  pms_reservation_id: string | null
+  status: ChangeStatus
+  reason: string | null
+  needs_verification: boolean
+  currency: string | null
+  old: ReservationChangeStay | null
+  new: ReservationChangeStay | null
 }
 
 // The structured intake a sales-line call produced — one per call, written
@@ -548,6 +670,10 @@ export type SalesInquiry = {
   // before the intake finished, so no email was ever sent.
   email_status: "sending" | "sent" | "failed" | "gave_up" | "not_sent"
   email_error_class: string | null
+  // What the provider reported after the send; null or absent = nothing yet,
+  // never a failure. The error is a provider code.
+  provider_delivery_status?: ProviderDeliveryStatus | null
+  provider_delivery_error?: string | null
   sent_at: string | null
   created_at: string
   // "intake_tool" = recorded by the agent on the call. "recovered" = a
@@ -591,9 +717,14 @@ export type CallStats = {
   cancelled: number
   cancellation_attempted: number
   cancellation_needs_verification: number
+  changed?: number
+  change_attempted?: number
+  change_needs_verification?: number
   // Mean over calls with a recorded duration; null when there are none.
   avg_duration_seconds: number | null
 }
+
+export type ProviderDeliveryStatus = "delivered" | "complained" | "undelivered"
 
 // A link the agent sent the caller during the call — a booking-engine deep
 // link or a PMS card-hold pay link. Mirrors SentLinkSummary in the backend's
@@ -605,6 +736,10 @@ export type SentLink = {
   channel: "email" | "sms"
   recipient: string | null
   delivery_status: string
+  // What the provider reported after the send; null or absent = nothing yet,
+  // never a failure. The error is a provider code.
+  provider_delivery_status?: ProviderDeliveryStatus | null
+  provider_delivery_error?: string | null
   sent_at: string | null
   created_at: string
 }
@@ -642,6 +777,13 @@ export type CallDetail = {
   cancellation_needs_verification: boolean
   cancellation_extraction_failed: boolean
   cancellation_attempts: CancellationAttempt[]
+  // Likewise for reservation changes. The list is empty after an erasure, while
+  // the outcome stays.
+  change_outcome?: ChangeOutcome | null
+  change_status?: ChangeStatus | null
+  change_needs_verification?: boolean
+  change_extraction_failed?: boolean
+  reservation_changes?: ReservationChange[]
   created_at: string
   updated_at: string
 }
@@ -1194,7 +1336,7 @@ export function patchSetupProgress(
   })
 }
 
-// ── Knowledge base (wizard's research step) ─────────────────────────────────
+// ── Knowledge base ──────────────────────────────────────────────────────────
 export type HotelKnowledgeEntry = {
   topic: string
   content: string
@@ -1204,23 +1346,38 @@ export type HotelKnowledgeEntry = {
   sort_order: number
 }
 
+export type HotelKnowledge = {
+  entries: HotelKnowledgeEntry[]
+  // Names the stored version these entries are. Null from a backend that
+  // doesn't send one; saves are then not checked against it.
+  revision: string | null
+}
+
+async function knowledgeRequest(hotelId: string, opts: Options): Promise<HotelKnowledge> {
+  const { data, headers } = await apiWithHeaders<HotelKnowledgeEntry[]>(
+    `/api/v1/admin/hotels/${hotelId}/knowledge`,
+    opts,
+  )
+  return { entries: data, revision: headers.get("X-Knowledge-Revision") }
+}
+
 export function fetchHotelKnowledge(
   hotelId: string,
   opts: Pick<Options, "signal"> = {},
 ) {
-  return api<HotelKnowledgeEntry[]>(
-    `/api/v1/admin/hotels/${hotelId}/knowledge`,
-    opts,
-  )
+  return knowledgeRequest(hotelId, opts)
 }
 
+// `revision` is the one the entries were edited from, never one fetched just
+// for the save: a 409 then means someone else saved in between.
 export function replaceHotelKnowledge(
   hotelId: string,
   entries: HotelKnowledgeEntry[],
+  revision: string | null,
 ) {
-  return api<HotelKnowledgeEntry[]>(`/api/v1/admin/hotels/${hotelId}/knowledge`, {
+  return knowledgeRequest(hotelId, {
     method: "PUT",
-    body: { entries },
+    body: revision === null ? { entries } : { entries, revision },
   })
 }
 
@@ -1309,7 +1466,9 @@ export type HotelPlatformUpdate = {
   // PMS, so the backend 422s a change. Switching discards the stored
   // credentials and the hotel's cached PMS catalog.
   pms_provider?: string
-  // Non-secret PMS behaviour settings (e.g. reservation_source_code).
+  // One key of pms_config, set on its own; null removes it.
+  reservation_source_code?: string | null
+  // Non-secret PMS behaviour settings. Replaces the whole document.
   pms_config?: Record<string, unknown> | null
   reservation_flow?: ReservationFlow
   // Turning this off on an active hotel is refused (422) unless the PMS
@@ -1853,6 +2012,7 @@ export function fetchCalls(
     transfer_department?: string
     // Likewise narrows within the outcome / transfer filters.
     cancellation?: CancellationFilter
+    change?: ChangeFilter
   },
   opts: Pick<Options, "signal"> = {},
 ) {
@@ -1915,33 +2075,15 @@ export function fetchPublicSalesRecording(token: string): Promise<Blob> {
   return fetchRecordingAudio(`/api/v1/public/sales-recordings/${encodeURIComponent(token)}`)
 }
 
-async function fetchRecordingAudio(
+function fetchRecordingAudio(
   path: string,
   opts: Pick<Options, "signal"> = {},
 ): Promise<Blob> {
-  if (!env.apiUrl) {
-    throw new ApiError(0, path, "NEXT_PUBLIC_API_URL is not set — UI cannot reach the backend.")
-  }
-  const url = `${env.apiUrl.replace(/\/$/, "")}${path}`
-  const headers: Record<string, string> = { "ngrok-skip-browser-warning": "true" }
-  const token = await clerkTokenGetter?.()
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
-  }
-  const res = await fetch(url, { headers, signal: opts.signal })
-  if (!res.ok) {
-    if (res.status === 401 && unauthorizedHandler) {
-      await unauthorizedHandler()
-    }
-    let body: unknown = undefined
-    try {
-      body = await res.json()
-    } catch {
-      // non-JSON error body — keep going
-    }
-    throw new ApiError(res.status, url, `API ${res.status} for ${path}`, body)
-  }
-  return res.blob()
+  return request(
+    path,
+    { method: "GET", json: false, signal: opts.signal, timeoutMs: DOWNLOAD_TIMEOUT_MS },
+    (res) => res.blob(),
+  )
 }
 
 export function fetchCallMetricsSummary(
@@ -2295,6 +2437,7 @@ export function autoFillDemoSpec(query: string, signal?: AbortSignal) {
     method: "POST",
     body: { query },
     signal,
+    timeoutMs: LONG_TIMEOUT_MS,
   })
 }
 

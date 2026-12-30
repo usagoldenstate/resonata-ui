@@ -21,7 +21,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { api, ApiError } from "@/lib/api"
+import { describeApiError } from "@/lib/api-error"
+import { api } from "@/lib/api"
 
 const EXPORT_FORMAT = "resonata.knowledge_base"
 const EXPORT_VERSION = 1
@@ -32,20 +33,6 @@ type KnowledgeExport = {
   exported_at: string
   source: { hotel_id: string; display_name: string | null; environment: string | null }
   entries: unknown[]
-}
-
-function errorText(e: unknown): string {
-  if (e instanceof ApiError) {
-    const detail = (e.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    if (Array.isArray(detail) && detail.length > 0) {
-      return detail
-        .map((d) => (d as { msg?: string }).msg ?? JSON.stringify(d))
-        .join("; ")
-    }
-    return `${e.status} ${e.message}`
-  }
-  return e instanceof Error ? e.message : String(e)
 }
 
 export function KnowledgeTransferButtons({
@@ -87,7 +74,7 @@ export function KnowledgeTransferButtons({
           : `Exported ${file.entries.length} sections.`,
       )
     } catch (e) {
-      toast.error(`Export failed: ${errorText(e)}`)
+      toast.error(`Export failed: ${describeApiError(e)}`)
     } finally {
       setExporting(false)
     }
@@ -126,7 +113,7 @@ export function KnowledgeTransferButtons({
       setPending(null)
       onImported()
     } catch (e) {
-      toast.error(`Import failed: ${errorText(e)}`)
+      toast.error(`Import failed: ${describeApiError(e)}`)
     } finally {
       setImporting(false)
     }

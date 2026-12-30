@@ -6,6 +6,7 @@
 
 import { useAuth } from "@clerk/nextjs"
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { describeApiError } from "@/lib/api-error"
 import {
   ArrowLeft,
   ArrowRight,
@@ -277,7 +278,7 @@ function ImportWorkspace({
         update(job.id, { status: "done", result })
       } catch (e) {
         if (controller.signal.aborted) break
-        update(job.id, { status: "failed", error: e instanceof Error ? e.message : String(e) })
+        update(job.id, { status: "failed", error: describeApiError(e) })
       }
     }
     if (run !== runRef.current) return

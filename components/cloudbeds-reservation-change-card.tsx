@@ -8,6 +8,9 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { RatePicker } from "@/components/rate-mapping"
+import { draftKey } from "@/lib/drafts"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
+import { describeApiError } from "@/lib/api-error"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -19,7 +22,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import {
-  ApiError,
   disableCloudbedsReservationChanges,
   fetchCloudbedsReservationChangeSetup,
   saveCloudbedsReservationChangeSetup,
@@ -44,23 +46,6 @@ const CHANGE_KINDS: { kind: ReservationChangeKind; label: string; detail: string
   },
 ]
 
-function errorText(error: unknown): string {
-  if (error instanceof ApiError && error.body && typeof error.body === "object") {
-    const detail = (error.body as { detail?: unknown }).detail
-    if (Array.isArray(detail)) {
-      return detail
-        .map((item) =>
-          item && typeof item === "object" && "msg" in item
-            ? String((item as { msg: unknown }).msg)
-            : String(item),
-        )
-        .join("; ")
-    }
-    if (typeof detail === "string") return detail
-  }
-  return error instanceof Error ? error.message : String(error)
-}
-
 // `s-3` and `s-3-1` are the same hotel-owned source; the server stores `s-3`.
 function sourceKey(id: string): string {
   const match = /^s-(\d+)(?:-1)?$/.exec(id.trim())
@@ -81,12 +66,17 @@ export function CloudbedsReservationChangeCard({ hotelId }: { hotelId: string })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmDisable, setConfirmDisable] = useState(false)
+  const [savedDraft, setSavedDraft] = useState("")
 
   const applySetup = useCallback((next: CloudbedsReservationChangeSetup) => {
     setSetup(next)
-    setSources(new Set((next.saved?.allowed_sources ?? []).map((ref) => ref.id)))
-    setRateIdsText((next.saved?.allowed_rate_ids ?? []).join("\n"))
-    setKinds(new Set(next.saved?.allowed_changes ?? ["dates", "guests"]))
+    const sources = new Set((next.saved?.allowed_sources ?? []).map((ref) => ref.id))
+    const rateIdsText = (next.saved?.allowed_rate_ids ?? []).join("\n")
+    const kinds = new Set<string>(next.saved?.allowed_changes ?? ["dates", "guests"])
+    setSources(sources)
+    setRateIdsText(rateIdsText)
+    setKinds(kinds)
+    setSavedDraft(draftKey([sources, parseRateIds(rateIdsText), kinds]))
     setError(null)
   }, [])
 
@@ -95,7 +85,7 @@ export function CloudbedsReservationChangeCard({ hotelId }: { hotelId: string })
     try {
       applySetup(await fetchCloudbedsReservationChangeSetup(hotelId))
     } catch (cause) {
-      setError(errorText(cause))
+      setError(describeApiError(cause))
     } finally {
       setLoading(false)
     }
@@ -137,6 +127,9 @@ export function CloudbedsReservationChangeCard({ hotelId }: { hotelId: string })
   }
   const toggle = (id: string) => toggleIn(setSources, id)
 
+  const dirty = setup !== null && draftKey([sources, rateIds, kinds]) !== savedDraft
+  useUnsavedGuards(dirty, "You have unsaved reservation-change setup changes. Leave anyway?")
+
   const save = async () => {
     if (!readyToSave) return
     setSaving(true)
@@ -149,7 +142,7 @@ export function CloudbedsReservationChangeCard({ hotelId }: { hotelId: string })
       applySetup(next)
       toast.success("Cloudbeds reservation-change setup validated and saved.")
     } catch (cause) {
-      const message = errorText(cause)
+      const message = describeApiError(cause)
       setError(message)
       toast.error(message)
     } finally {
@@ -164,7 +157,7 @@ export function CloudbedsReservationChangeCard({ hotelId }: { hotelId: string })
       await load()
       toast.success("Self-service reservation changes disabled.")
     } catch (cause) {
-      toast.error(errorText(cause))
+      toast.error(describeApiError(cause))
     } finally {
       setSaving(false)
       setConfirmDisable(false)

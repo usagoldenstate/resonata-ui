@@ -28,3 +28,9 @@ export function confirmDiscardUnsaved(): boolean {
   if (!msg) return true
   return typeof window !== "undefined" ? window.confirm(msg) : true
 }
+
+// For signing out: the user has agreed to lose the edits, so the editors still
+// on screen stop counting as unsaved.
+export function forgetUnsaved(): void {
+  getters.clear()
+}

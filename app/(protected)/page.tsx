@@ -2,13 +2,13 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
-import useSWR from "swr"
 import { DateRangeFilter } from "@/components/date-range-filter"
 import { InformationalDashboard } from "@/components/informational-dashboard"
 import { RefreshButton } from "@/components/refresh-button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Sidebar } from "@/components/sidebar"
+import { describeApiError } from "@/lib/api-error"
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -24,7 +24,6 @@ import {
 } from "lucide-react"
 
 import {
-  ApiError,
   type CallMetricsSummary,
   type NotBookedBreakdownResponse,
   type RevenueSummary,
@@ -43,6 +42,7 @@ import {
 } from "@/lib/date-range"
 import { useHotel } from "@/lib/hotel-context"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
+import { useScopedSWR } from "@/hooks/use-scoped-swr"
 
 // Presentation-only color mapping, keyed on the backend taxonomy category name.
 // Mirrors the Not Booked reporting page so the dashboard tile matches the detail view.
@@ -131,7 +131,7 @@ async function loadDashboard(
   const firstRejection = [calls, revenue, notBooked].find(
     (r): r is PromiseRejectedResult => r.status === "rejected",
   )
-  const error = allFailed && firstRejection ? describeError(firstRejection.reason) : null
+  const error = allFailed && firstRejection ? describeApiError(firstRejection.reason) : null
 
   return { data, error }
 }
@@ -243,7 +243,8 @@ function BookingsDashboard() {
     data: primaryResult,
     isLoading: primaryLoadingRaw,
     mutate: refreshPrimary,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     hotelId && !debouncedPrimaryRangeError
       ? (["dashboard", hotelId, primaryRange.start, primaryRange.end] as const)
       : null,
@@ -259,7 +260,8 @@ function BookingsDashboard() {
     data: comparisonResult,
     isLoading: comparisonLoadingRaw,
     mutate: refreshComparison,
-  } = useSWR(
+  } = useScopedSWR(
+    hotelId,
     hotelId && showComparison && !debouncedComparisonRangeError
       ? (["dashboard", hotelId, comparisonRange.start, comparisonRange.end] as const)
       : null,
@@ -685,13 +687,4 @@ function formatMinutes(seconds: number | undefined): string {
 
 function formatHoursHint(seconds: number): string {
   return `≈ ${(seconds / 3600).toFixed(1)} hrs`
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = (error.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    return error.message
-  }
-  return error instanceof Error ? error.message : String(error)
 }

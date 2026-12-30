@@ -13,6 +13,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { describeApiError, isAbortError } from "@/lib/api-error"
 import {
   Table,
   TableBody,
@@ -22,7 +23,6 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import {
-  ApiError,
   createOrganization,
   fetchOrganizations,
   type Organization,
@@ -54,8 +54,8 @@ export function OrganizationsPanel() {
     try {
       setOrgs(await fetchOrganizations({ signal }))
     } catch (e) {
-      if (e instanceof DOMException && e.name === "AbortError") return
-      setError(describeError(e))
+      if (isAbortError(e)) return
+      setError(describeApiError(e))
     }
   }, [])
 
@@ -79,7 +79,7 @@ export function OrganizationsPanel() {
       setIdTouched(false)
       await load()
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setCreating(false)
     }
@@ -96,7 +96,7 @@ export function OrganizationsPanel() {
       setEditing(null)
       toast.success(`Renamed to ${updated.display_name}.`)
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setRenaming(false)
     }
@@ -226,16 +226,4 @@ export function OrganizationsPanel() {
       </section>
     </div>
   )
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail =
-      typeof error.body === "object" && error.body !== null && "detail" in error.body
-        ? String((error.body as { detail: unknown }).detail)
-        : error.message
-    return `${error.status} ${detail}`
-  }
-  if (error instanceof Error) return error.message
-  return String(error)
 }

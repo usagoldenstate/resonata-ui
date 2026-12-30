@@ -3,6 +3,7 @@
 import * as React from "react"
 
 import { fetchCurrentUser, type CurrentUser } from "./api"
+import { describeApiError } from "./api-error"
 
 type CurrentUserContextValue = {
   user: CurrentUser | null
@@ -26,7 +27,7 @@ export function CurrentUserProvider({ children }: { children: React.ReactNode })
       setUser(await fetchCurrentUser())
     } catch (e) {
       setUser(null)
-      setError(e instanceof Error ? e.message : String(e))
+      setError(describeApiError(e))
     } finally {
       setLoading(false)
     }

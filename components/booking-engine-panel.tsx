@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { describeApiError, isAbortError } from "@/lib/api-error"
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -33,7 +34,6 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import {
-  ApiError,
   type BookingEnginePmsCatalog,
   type BookingEngineState,
   type P3CheckoutUrlStyle,
@@ -45,7 +45,7 @@ import {
   updateBookingEngineConfig,
 } from "@/lib/api"
 import { useHotel } from "@/lib/hotel-context"
-import { registerUnsavedGuard } from "@/lib/unsaved-guard"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 
 // ── Shared form primitives ────────────────────────────────────────────────────
 
@@ -103,14 +103,30 @@ export function BookingEnginePanel() {
   const hotelName =
     hotels.find((h) => h.hotel_id === hotelId)?.display_name ?? hotelId ?? ""
 
+  if (hotelLoading) {
+    return <Notice tone="muted" message="Loading booking engine configuration..." />
+  }
+  if (!hotelId) {
+    return <Notice tone="muted" message="Select a hotel to configure its booking engine." />
+  }
+  // A fresh editor per hotel: a late load or save for one can't reach another.
+  return <HotelBookingEngine key={hotelId} hotelId={hotelId} hotelName={hotelName} />
+}
+
+function HotelBookingEngine({ hotelId, hotelName }: { hotelId: string; hotelName: string }) {
   const [state, setState] = React.useState<BookingEngineState | null>(null)
   const [catalog, setCatalog] = React.useState<BookingEnginePmsCatalog | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [loadError, setLoadError] = React.useState<string | null>(null)
 
+  // The newest load wins, and leaving stops it.
+  const controllerRef = React.useRef<AbortController | null>(null)
   const load = React.useCallback(
-    async (signal?: AbortSignal) => {
-      if (!hotelId) return
+    async () => {
+      controllerRef.current?.abort()
+      const controller = new AbortController()
+      controllerRef.current = controller
+      const { signal } = controller
       setLoading(true)
       setLoadError(null)
       setCatalog(null)
@@ -124,13 +140,13 @@ export function BookingEnginePanel() {
             setCatalog(await fetchBookingEnginePmsCatalog(hotelId, { signal }))
           } catch (e) {
             if (isAbortError(e)) return
-            toast.error(`PMS catalog unavailable: ${describeError(e)}`)
+            toast.error(`PMS catalog unavailable: ${describeApiError(e)}`)
           }
         }
         setLoading(false)
       } catch (e) {
         if (isAbortError(e)) return
-        setLoadError(describeError(e))
+        setLoadError(describeApiError(e))
         setLoading(false)
       }
     },
@@ -138,16 +154,12 @@ export function BookingEnginePanel() {
   )
 
   React.useEffect(() => {
-    const controller = new AbortController()
-    void load(controller.signal)
-    return () => controller.abort()
+    void load()
+    return () => controllerRef.current?.abort()
   }, [load])
 
-  if (hotelLoading || loading) {
+  if (loading) {
     return <Notice tone="muted" message="Loading booking engine configuration..." />
-  }
-  if (!hotelId) {
-    return <Notice tone="muted" message="Select a hotel to configure its booking engine." />
   }
   if (loadError) {
     return <Notice tone="error" message={loadError} />
@@ -184,7 +196,6 @@ export function BookingEnginePanel() {
   if (provider === "synxis") {
     return (
       <SynxisEditor
-        key={hotelId}
         hotelId={hotelId}
         hotelName={hotelName}
         state={state}
@@ -198,7 +209,6 @@ export function BookingEnginePanel() {
   // Default configurable provider: P3.
   return (
     <P3Editor
-      key={hotelId}
       hotelId={hotelId}
       hotelName={hotelName}
       state={state}
@@ -284,26 +294,6 @@ function EditorHeader({
       </div>
     </section>
   )
-}
-
-// Shared unsaved-changes guards (router + browser unload).
-function useUnsavedGuards(dirty: boolean, message: string) {
-  const dirtyRef = React.useRef(dirty)
-  React.useEffect(() => {
-    dirtyRef.current = dirty
-  }, [dirty])
-  React.useEffect(() => {
-    return registerUnsavedGuard(() => (dirtyRef.current ? message : null))
-  }, [message])
-  React.useEffect(() => {
-    if (!dirty) return
-    const handler = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = ""
-    }
-    window.addEventListener("beforeunload", handler)
-    return () => window.removeEventListener("beforeunload", handler)
-  }, [dirty])
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -450,7 +440,7 @@ function SynxisEditor({
       onState(next)
       toast.success("Booking engine configuration saved.")
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setSaving(false)
     }
@@ -676,7 +666,7 @@ function SynxisPreviewSection({
       })
       setUrl(result.url)
     } catch (e) {
-      setError(describeError(e))
+      setError(describeApiError(e))
     } finally {
       setBuilding(false)
     }
@@ -974,7 +964,7 @@ function P3Editor({
       onState(next)
       toast.success("Booking engine configuration saved.")
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setSaving(false)
     }
@@ -1490,7 +1480,7 @@ function P3PreviewSection({
       })
       setUrl(result.url)
     } catch (e) {
-      setError(describeError(e))
+      setError(describeApiError(e))
     } finally {
       setBuilding(false)
     }
@@ -1639,18 +1629,4 @@ function Notice({ tone, message }: { tone: "muted" | "error"; message: string })
       {message}
     </div>
   )
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = (error.body as { detail?: unknown } | undefined)?.detail
-    if (typeof detail === "string") return detail
-    return `${error.status} ${error.message}`
-  }
-  if (error instanceof Error) return error.message
-  return String(error)
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError"
 }

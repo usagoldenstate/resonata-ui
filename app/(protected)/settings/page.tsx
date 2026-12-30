@@ -2,10 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
-import {
-  confirmDiscardUnsaved,
-  registerUnsavedGuard,
-} from "@/lib/unsaved-guard"
+import { describeApiError, isAbortError } from "@/lib/api-error"
+import { confirmDiscardUnsaved } from "@/lib/unsaved-guard"
+import { useUnsavedGuards } from "@/lib/use-unsaved-guard"
 import { TagInput } from "@/components/tag-input"
 import {
   Building2,
@@ -64,7 +63,6 @@ import { useHotel } from "@/lib/hotel-context"
 import { useCurrentUser } from "@/lib/current-user-context"
 import { lineSetOf, type HotelLines } from "@/lib/product-lines"
 import {
-  ApiError,
   type HotelDetail,
   type HotelOperatorUpdate,
   type HotelPlatformUpdate,
@@ -85,21 +83,6 @@ function PlatformOnlyHint() {
       Platform admin
     </span>
   )
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    // Surface the backend's `detail` string when present (e.g. invalid
-    // inbound number, number already claimed) instead of the generic status.
-    const detail =
-      error.body && typeof error.body === "object" && "detail" in error.body
-        ? (error.body as { detail?: unknown }).detail
-        : undefined
-    if (typeof detail === "string" && detail.trim()) return detail
-    return `${error.status} ${error.message}`
-  }
-  if (error instanceof Error) return error.message
-  return String(error)
 }
 
 // One name per line, trimmed, blanks dropped, de-duplicated case-insensitively.
@@ -166,6 +149,18 @@ type AgentNumberChange = { line: string; current: string | null; next: string | 
 type SettingsTab = "general" | "delivery" | "team" | "advanced"
 
 export default function SettingsPage() {
+  const { hotelId } = useHotel()
+  return (
+    <div className="flex min-h-screen bg-background">
+      <Sidebar />
+      {/* A fresh form per hotel: nothing typed or still loading for one can
+          reach another. */}
+      <SettingsForm key={hotelId ?? "none"} />
+    </div>
+  )
+}
+
+function SettingsForm() {
   const { hotelId, hotels, accessState, refresh: refreshHotels } = useHotel()
   const { isPlatformAdmin } = useCurrentUser()
 
@@ -247,18 +242,17 @@ export default function SettingsPage() {
     fetchOrganizations({ signal: controller.signal })
       .then(setOrganizations)
       .catch((e) => {
-        if (e instanceof DOMException && e.name === "AbortError") return
+        if (isAbortError(e)) return
         setOrganizations([])
         toast.error("Could not load organizations.")
       })
     return () => controller.abort()
   }, [isPlatformAdmin])
 
+  // Bumped by the retry button to run the load again.
+  const [loadAttempt, setLoadAttempt] = useState(0)
   useEffect(() => {
-    if (!hotelId) {
-      setDetail(null)
-      return
-    }
+    if (!hotelId) return
     const controller = new AbortController()
     setLoading(true)
     setLoadError(null)
@@ -268,12 +262,12 @@ export default function SettingsPage() {
         setLoading(false)
       })
       .catch((e) => {
-        if (e instanceof DOMException && e.name === "AbortError") return
-        setLoadError(describeError(e))
+        if (isAbortError(e)) return
+        setLoadError(describeApiError(e))
         setLoading(false)
       })
     return () => controller.abort()
-  }, [hotelId, applyDetail])
+  }, [hotelId, applyDetail, loadAttempt])
 
   const dirty =
     detail !== null &&
@@ -305,22 +299,9 @@ export default function SettingsPage() {
           productLines !== (detail.lines ?? "reservations") ||
           informationalOnly !== (detail.informational_only ?? false))))
 
-  useEffect(
-    () =>
-      registerUnsavedGuard(() =>
-        dirty ? "You have unsaved Settings changes. Leave anyway?" : null,
-      ),
-    [dirty],
-  )
+  useUnsavedGuards(dirty, "You have unsaved Settings changes. Leave anyway?")
   useEffect(() => {
-    if (!dirty) return
-    setSaved(false)
-    const handler = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = ""
-    }
-    window.addEventListener("beforeunload", handler)
-    return () => window.removeEventListener("beforeunload", handler)
+    if (dirty) setSaved(false)
   }, [dirty])
 
   const [showNumberConfirm, setShowNumberConfirm] = useState(false)
@@ -347,8 +328,11 @@ export default function SettingsPage() {
     }
   }
 
+  const canSave =
+    dirty && !saving && !loading && loadError === null && detail?.hotel_id === hotelId
+
   const handleSaveClick = () => {
-    if (!detail) return
+    if (!canSave) return
     if (agentNumberChanges.length > 0) {
       for (const change of agentNumberChanges) {
         if (change.next && !E164_RE.test(change.next)) {
@@ -482,7 +466,7 @@ export default function SettingsPage() {
         toast.info("No changes to save.")
       }
     } catch (e) {
-      toast.error(describeError(e))
+      toast.error(describeApiError(e))
     } finally {
       setSaving(false)
     }
@@ -494,6 +478,16 @@ export default function SettingsPage() {
     (settingsTab === "advanced" && !isPlatformAdmin)
       ? "general"
       : settingsTab
+  // A tab stays mounted once it has been opened, so a card keeps what was typed
+  // in it. Not before: the Advanced cards read the PMS when they mount.
+  const [openedTabs, setOpenedTabs] = useState<ReadonlySet<SettingsTab>>(new Set())
+  useEffect(() => {
+    setOpenedTabs((prev) => (prev.has(activeSettingsTab) ? prev : new Set(prev).add(activeSettingsTab)))
+  }, [activeSettingsTab])
+  const tabContent = (tab: SettingsTab) => ({
+    value: tab,
+    forceMount: openedTabs.has(tab) || undefined,
+  })
 
   useEffect(() => {
     const syncTab = () => {
@@ -513,9 +507,6 @@ export default function SettingsPage() {
     hotels.find((h) => h.hotel_id === hotelId)?.display_name ?? hotelId ?? ""
 
   return (
-    <div className="flex min-h-screen bg-background">
-      <Sidebar />
-
       <main className="app-content min-w-0 flex-1 p-4 sm:p-8">
         {/* Header */}
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
@@ -529,7 +520,7 @@ export default function SettingsPage() {
           </div>
           <Button
             onClick={handleSaveClick}
-            disabled={saving || loading || !detail || !dirty}
+            disabled={!canSave}
             className="bg-primary hover:bg-primary/90 text-white"
           >
             {saving ? (
@@ -609,7 +600,16 @@ export default function SettingsPage() {
         ) : loading ? (
           <StateNotice tone="muted" message="Loading hotel settings..." />
         ) : loadError ? (
-          <StateNotice tone="error" message={loadError} />
+          <div className="space-y-3">
+            <StateNotice tone="error" message={loadError} />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setLoadAttempt((n) => n + 1)}
+            >
+              Try again
+            </Button>
+          </div>
         ) : (
           <fieldset disabled={saving} className="min-w-0 space-y-4">
             <p className="text-xs text-muted-foreground" role="status">
@@ -634,7 +634,7 @@ export default function SettingsPage() {
                   <TabsTrigger value="advanced">Advanced</TabsTrigger>
                 )}
               </TabsList>
-              <TabsContent value="general">
+              <TabsContent {...tabContent("general")} className="data-[state=inactive]:hidden">
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                   <Card className="border-border">
                     <CardHeader className="pb-4">
@@ -794,7 +794,7 @@ export default function SettingsPage() {
                   )}
                 </div>
               </TabsContent>
-              <TabsContent value="delivery">
+              <TabsContent {...tabContent("delivery")} className="data-[state=inactive]:hidden">
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                   {savedLines.reservations && (
                     <Card className="border-border">
@@ -1025,7 +1025,7 @@ export default function SettingsPage() {
                 </div>
               </TabsContent>
               {savedLines.sales && (
-                <TabsContent value="team" className="space-y-6">
+                <TabsContent {...tabContent("team")} className="space-y-6 data-[state=inactive]:hidden">
                   <Card className="border-border">
                     <CardHeader className="pb-4">
                       <div className="flex items-center gap-3">
@@ -1202,7 +1202,7 @@ export default function SettingsPage() {
                 </TabsContent>
               )}
               {isPlatformAdmin && (
-                <TabsContent value="advanced" className="space-y-6">
+                <TabsContent {...tabContent("advanced")} className="space-y-6 data-[state=inactive]:hidden">
                   <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                     Platform admin · Connections and activation
                   </p>
@@ -1476,7 +1476,6 @@ export default function SettingsPage() {
           </fieldset>
         )}
       </main>
-    </div>
   )
 }
 
