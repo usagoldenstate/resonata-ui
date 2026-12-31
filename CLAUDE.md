@@ -71,7 +71,7 @@ Navigation is grouped (Workspace, Reports, Agent, Manage) with a "Find a page" s
 
 ### Rate Mapping (`/rate-mapping`, `components/rate-mapping.tsx`, `lib/rate-mapping.ts`)
 
-Platform admins choose which OPERA or Cloudbeds rates the agent may offer and how it describes them; the sidebar shows it only for those two PMSs. The save sends the catalog's `revision` and the backend answers 409 when something changed since it loaded. The Cloudbeds "Cancellation & deposit policy" card in Settings previews the agent's sentence with `lib/cloudbeds-policy.ts`, which repeats the backend's wording (`schemas/cloudbeds_cancellation.py`): change both together.
+Platform admins choose which OPERA or Cloudbeds rates the agent may offer and how it describes them; the sidebar shows it only for those two PMSs. The save sends the catalog's `revision` and the backend answers 409 when something changed since it loaded. The Cloudbeds "Cancellation & deposit policy" card in Settings first asks where the policy comes from: `smart` (each reservation's own Cloudbeds policy; no typed deadline is shown or sent, and the server refuses one) or `legacy` (the typed deadline). For `legacy` it previews the agent's sentence with `lib/cloudbeds-policy.ts`, which repeats the backend's wording (`schemas/cloudbeds_cancellation.py`): change both together.
 
 ### Agent voice (`components/agent-voice-card.tsx`)
 

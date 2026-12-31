@@ -1770,13 +1770,19 @@ export type CloudbedsSourceCatalogItem = {
   active: boolean
 }
 
+/** Who decides whether a reservation is free to cancel: the Smart Policy
+ * attached to it in Cloudbeds, or the deadline typed in Settings. */
+export type CloudbedsPolicyMode = "smart" | "legacy"
+
 export type CloudbedsCancellationConfig = {
+  policy_mode: CloudbedsPolicyMode
   phone_cancellation: boolean
   policy_details: string
   allowed_sources: { id: string; name: string }[]
   allowed_rate_ids: string[]
-  free_until_days_before_arrival: number
-  free_until_time: string
+  /** `legacy` only; null for `smart`. */
+  free_until_days_before_arrival: number | null
+  free_until_time: string | null
   catalog_verified_at: string
 }
 
@@ -1790,15 +1796,21 @@ export type CloudbedsCancellationSetup = {
   legacy_cancel_policy: string
 }
 
+/** The server refuses a typed deadline or details together with `smart`. */
 export type CloudbedsCancellationSetupUpdate = {
   phone_cancellation: boolean
-  policy_details: string
   deposit_policy: string
   allowed_source_ids: string[]
   allowed_rate_ids: string[]
-  free_until_days_before_arrival: number
-  free_until_time: string
-}
+} & (
+  | { policy_mode: "smart" }
+  | {
+      policy_mode: "legacy"
+      free_until_days_before_arrival: number
+      free_until_time: string
+      policy_details: string
+    }
+)
 
 export function fetchCloudbedsCancellationSetup(
   hotelId: string,

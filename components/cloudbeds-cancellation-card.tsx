@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { RatePicker } from "@/components/rate-mapping"
@@ -30,6 +31,7 @@ import {
   removeCloudbedsCancellation,
   saveCloudbedsCancellationSetup,
   type CloudbedsCancellationSetup,
+  type CloudbedsPolicyMode,
 } from "@/lib/api"
 
 // `s-3` and `s-3-1` are the same hotel-owned source; the server stores `s-3`.
@@ -42,8 +44,34 @@ function parseRateIds(text: string): string[] {
   return [...new Set(text.split(/[\s,]+/).map((part) => part.trim()).filter(Boolean))]
 }
 
+const POLICY_SOURCES: { mode: CloudbedsPolicyMode; label: string; detail: string }[] = [
+  {
+    mode: "smart",
+    label: "Cloudbeds Smart Policies",
+    detail:
+      "Cancellation eligibility is determined from the policy attached to each Cloudbeds reservation. Reservations with penalties or unverifiable terms are referred to hotel staff.",
+  },
+  {
+    mode: "legacy",
+    label: "Hotel-defined cancellation rule",
+    detail:
+      "Only for hotels where every approved reservation follows the one rule you enter below. The agent does not check it against Cloudbeds.",
+  },
+]
+
+// The typed fields count only in `legacy` mode, so an edit hidden by switching
+// to Smart Policies is not an unsaved change.
+function formKey(
+  mode: CloudbedsPolicyMode | null, phone: boolean, sources: Set<string>, rateIds: string[],
+  deposit: string, typed: [days: string, time: string, details: string],
+): string {
+  return draftKey([mode ?? "", phone, sources, rateIds, deposit, ...(mode === "legacy" ? typed : [])])
+}
+
 export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
   const [setup, setSetup] = useState<CloudbedsCancellationSetup | null>(null)
+  // Null until the hotel chooses: there is no safe default.
+  const [mode, setMode] = useState<CloudbedsPolicyMode | null>(null)
   const [phone, setPhone] = useState(false)
   const [sources, setSources] = useState<Set<string>>(new Set())
   const [rateIdsText, setRateIdsText] = useState("")
@@ -59,13 +87,15 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
 
   const applySetup = useCallback((next: CloudbedsCancellationSetup) => {
     setSetup(next)
+    const mode = next.saved?.policy_mode ?? null
     const phone = next.saved?.phone_cancellation ?? false
     const sources = new Set((next.saved?.allowed_sources ?? []).map((ref) => ref.id))
     const rateIdsText = (next.saved?.allowed_rate_ids ?? []).join("\n")
-    const days = next.saved ? String(next.saved.free_until_days_before_arrival) : ""
+    const days = String(next.saved?.free_until_days_before_arrival ?? "")
     const time = next.saved?.free_until_time ?? ""
     const details = next.saved?.policy_details ?? ""
     const deposit = next.deposit_policy
+    setMode(mode)
     setPhone(phone)
     setSources(sources)
     setRateIdsText(rateIdsText)
@@ -73,7 +103,7 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
     setTime(time)
     setDetails(details)
     setDeposit(deposit)
-    setSavedDraft(draftKey([phone, sources, parseRateIds(rateIdsText), days, time, details, deposit]))
+    setSavedDraft(formKey(mode, phone, sources, parseRateIds(rateIdsText), deposit, [days, time, details]))
     setError(null)
   }, [])
 
@@ -98,7 +128,8 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
   const daysValid = daysNumber !== null && daysNumber <= 365
   const deadlineValid = daysValid && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)
   const missing = [
-    !deadlineValid && "a free-cancellation deadline (0 to 365 days, and a time)",
+    !mode && "a cancellation policy source",
+    mode === "legacy" && !deadlineValid && "a free-cancellation deadline (0 to 365 days, and a time)",
     (!rateIds.length || badRateIds.length > 0) && "at least one rate",
     phone && !sources.size && "at least one booking source",
   ].filter(Boolean)
@@ -130,11 +161,11 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
     })
   }
 
-  const dirty = setup !== null && draftKey([phone, sources, rateIds, days, time, details, deposit]) !== savedDraft
+  const dirty = setup !== null && formKey(mode, phone, sources, rateIds, deposit, [days, time, details]) !== savedDraft
   useUnsavedGuards(dirty, "You have unsaved cancellation and deposit policy changes. Leave anyway?")
 
   const save = async () => {
-    if (missing.length || daysNumber === null) return
+    if (missing.length || !mode) return
     setSaving(true)
     try {
       applySetup(
@@ -142,10 +173,15 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
           phone_cancellation: phone,
           allowed_source_ids: [...sources],
           allowed_rate_ids: rateIds,
-          free_until_days_before_arrival: daysNumber,
-          free_until_time: time,
-          policy_details: details,
           deposit_policy: deposit,
+          ...(mode === "legacy"
+            ? {
+                policy_mode: mode,
+                free_until_days_before_arrival: Number(days.trim()),
+                free_until_time: time,
+                policy_details: details,
+              }
+            : { policy_mode: mode }),
         }),
       )
       toast.success("Cancellation and deposit policy saved.")
@@ -186,8 +222,8 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
               <div>
                 <CardTitle className="text-base">Cancellation &amp; deposit policy</CardTitle>
                 <CardDescription className="text-xs">
-                  Cloudbeds doesn&apos;t send us a cancellation policy, so enter the hotel&apos;s here.
-                  The agent tells callers this policy and follows it.
+                  Choose where the hotel&apos;s cancellation policy comes from. The agent tells
+                  callers that policy and follows it.
                 </CardDescription>
               </div>
             </div>
@@ -225,6 +261,28 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
               )}
 
               <div className="space-y-2">
+                <Label id="cloudbeds-policy-source">Cancellation policy source</Label>
+                <RadioGroup
+                  aria-labelledby="cloudbeds-policy-source"
+                  value={mode ?? ""}
+                  onValueChange={(value) => setMode(value as CloudbedsPolicyMode)}
+                >
+                  {POLICY_SOURCES.map((source) => (
+                    <label
+                      key={source.mode}
+                      className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 transition-colors hover:bg-muted/50 has-[[data-state=checked]]:border-primary/60 has-[[data-state=checked]]:bg-primary/5"
+                    >
+                      <RadioGroupItem value={source.mode} className="mt-0.5" />
+                      <span>
+                        <span className="block text-sm font-medium text-foreground">{source.label}</span>
+                        <span className="block text-xs text-muted-foreground">{source.detail}</span>
+                      </span>
+                    </label>
+                  ))}
+                </RadioGroup>
+              </div>
+
+              {mode === "legacy" && <div className="space-y-2">
                 <Label>Free cancellation until</Label>
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <Input
@@ -246,12 +304,14 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
                     hotel time. 0 days means the arrival day.
                   </span>
                 </div>
-              </div>
+              </div>}
 
               <div className="space-y-2">
-                <Label>Applies to rates</Label>
+                <Label>{mode === "smart" ? "Approved rates" : "Applies to rates"}</Label>
                 <p className="text-xs text-muted-foreground">
-                  For any other rate, enter its policy on the Rate Mapping page.
+                  {mode === "smart"
+                    ? "The agent cancels by phone only on these rates."
+                    : "For any other rate, enter its policy on the Rate Mapping page."}
                 </p>
                 <RatePicker key={hotelId} hotelId={hotelId} value={rateIdsText} onChange={setRateIdsText} />
                 {badRateIds.length > 0 && (
@@ -261,7 +321,7 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
                 )}
               </div>
 
-              <div className="space-y-2">
+              {mode === "legacy" && <div className="space-y-2">
                 <Label htmlFor="cloudbeds-policy-details">After the deadline (optional)</Label>
                 <Textarea
                   id="cloudbeds-policy-details"
@@ -271,12 +331,14 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
                   onChange={(event) => setDetails(event.target.value)}
                   placeholder="After that, the full stay is charged."
                 />
-              </div>
+              </div>}
 
               <div className="space-y-2">
                 <Label htmlFor="cloudbeds-deposit-policy">Deposit policy (optional)</Label>
                 <p className="text-xs text-muted-foreground">
-                  Used for every rate, unless a rate has its own deposit policy in Rate Mapping.
+                  {mode === "smart"
+                    ? "Kept on file. While Smart Policies are on, the agent gives the payment terms Cloudbeds sends instead."
+                    : "Used for every rate, unless a rate has its own deposit policy in Rate Mapping."}
                 </p>
                 <Textarea
                   id="cloudbeds-deposit-policy"
@@ -290,7 +352,15 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
 
               <div className="rounded-md border border-border bg-muted/30 p-3 text-sm" aria-live="polite">
                 <div className="font-medium">What the agent will tell callers</div>
-                {deadlineValid && daysNumber !== null ? (
+                {mode === "smart" ? (
+                  <p className="mt-1">
+                    The terms Cloudbeds applies to the caller&apos;s own dates or reservation. If they
+                    can&apos;t be checked, the agent doesn&apos;t guess and refers the caller to the
+                    Front Desk.
+                  </p>
+                ) : !mode ? (
+                  <p className="mt-1 text-muted-foreground">Choose a policy source first.</p>
+                ) : deadlineValid && daysNumber !== null ? (
                   <>
                     <p className="mt-1">“{cancellationSentence(daysNumber, time, details)}”</p>
                     {deposit.trim() && <p className="mt-1">“{deposit.trim()}”</p>}
@@ -313,7 +383,7 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
                   <div>
                     <Label htmlFor="cloudbeds-phone-cancellation">Let callers cancel by phone</Label>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      The agent cancels only before the deadline: one room, arriving after today,
+                      The agent cancels only while it is free to cancel: one room, arriving after today,
                       nothing paid, on a rate and source approved here. Cloudbeds emails the guest.
                       Everything else goes to the Front Desk.
                     </p>
@@ -400,7 +470,7 @@ export function CloudbedsCancellationCard({ hotelId }: { hotelId: string }) {
             <AlertDialogTitle>Remove the cancellation and deposit policy?</AlertDialogTitle>
             <AlertDialogDescription>
               From the next call, the agent has no hotel-wide policy to tell callers and can&apos;t
-              cancel by phone. Callers who want to shorten or move a stay go to the Front Desk. To
+              cancel by phone or change a stay&apos;s dates. To
               stop phone cancellation only, switch it off instead.
             </AlertDialogDescription>
           </AlertDialogHeader>

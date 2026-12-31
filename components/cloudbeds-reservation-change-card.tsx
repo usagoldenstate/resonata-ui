@@ -215,8 +215,8 @@ export function CloudbedsReservationChangeCard({ hotelId }: { hotelId: string })
                   <li>{kinds.size ? `${kinds.size} kind(s) of change enabled` : "Enable at least one kind of change"}</li>
                   {!setup.cancellation_rule_saved && (
                     <li>
-                      No deadline is saved in the Cancellation &amp; deposit policy card, so a
-                      caller who wants to shorten or move a stay goes to the Front Desk.
+                      No cancellation policy is saved in the Cancellation &amp; deposit policy
+                      card, so callers can&apos;t change their dates by phone.
                     </li>
                   )}
                   {setup.validation_errors.map((message) => <li key={message}>{message}</li>)}
